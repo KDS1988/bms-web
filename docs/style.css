@@ -195,6 +195,8 @@ tr.planned td.ev{border-left:3px dashed var(--mut)}
 .tripbtn{float:right;padding:0 4px;margin-left:6px;line-height:18px;border:1px solid transparent;background:transparent;filter:grayscale(1);opacity:.35;cursor:pointer;font-size:14px}
 .tripbtn:hover{opacity:.8}
 .tripbtn.on{filter:none;opacity:1;background:color-mix(in srgb,var(--acc) 18%,transparent);border-color:var(--acc)}
+.tripbtn.warehousebtn{filter:none;opacity:.8}
+.tripbtn.warehousebtn:disabled{cursor:default}
 .bcard .tripbtn{margin-right:-2px}
 
 .chip.not_appointed{background:#cfd4dc;color:#2a323d}

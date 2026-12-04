@@ -94,6 +94,7 @@
   }
   function logout() {
     window.FhmCalendar?.clear();
+    window.Warehouse?.clear();
     S.token = null; S.user = null; try { sessionStorage.removeItem('bms_token'); } catch (e) { /* ok */ }
     $('top').hidden = true; document.querySelectorAll('.view').forEach(v => { v.hidden = true; });
     showLogin();
@@ -451,6 +452,32 @@
       onclick: e => { e.stopPropagation(); if (canEdit()) toggleTrip(r); } }, '🚂');
   }
 
+  const warehousePending = new Set(), warehouseSent = new Set();
+  async function sendWarehouse(row) {
+    const id = row.eventServiceId;
+    if (!canEdit() || warehousePending.has(id) || warehouseSent.has(id)) return;
+    warehousePending.add(id);
+    try {
+      if (DEMO) { toast('Демо: событие готово к отправке на склад'); return; }
+      const request = window.Warehouse.send(row, {
+        clientId: CFG.GOOGLE_CLIENT_ID, email: S.user.email,
+        serviceDetails: () => row.planned ? {} : api('/api/warehouse/service', { query: { id }, timeout: 10_000 }),
+      });
+      repaint();
+      const result = await request;
+      warehouseSent.add(id);
+      toast(result.alreadySent ? 'Событие уже есть в таблице склада' : 'Событие отправлено в таблицу склада');
+    } catch (error) { toast(error.message, true); }
+    finally { warehousePending.delete(id); repaint(); }
+  }
+  function warehouseBtn(row) {
+    if (!canEdit()) return null;
+    const waiting = warehousePending.has(row.eventServiceId), sent = warehouseSent.has(row.eventServiceId);
+    const label = sent ? 'Событие отправлено на склад' : waiting ? 'Отправляю на склад…' : 'Отправить на склад';
+    return h('button', { type: 'button', class: 'tripbtn warehousebtn', title: label, 'aria-label': label,
+      disabled: waiting || sent, onclick: event => { event.stopPropagation(); sendWarehouse(row); } }, sent ? '✓' : waiting ? '…' : '📦');
+  }
+
   // ---------- мероприятия-черновики: событие уже известно, а в BMS его ещё нет
   // Живут на сервере (видны всем). Когда мероприятие появится в BMS, в блоке вписывают его ID —
   // и вписанные в черновике люди переносятся в настоящий блок на свободные места тех же ролей.
@@ -768,7 +795,7 @@
     const full = r.stats.filled >= r.stats.total;
     const canDrag = canEdit();
     const head = h('div', { class: 'bhead', draggable: canDrag ? 'true' : null, title: canDrag ? 'Перетащите, чтобы поменять порядок внутри даты' : '' },
-      h('div', { class: 't' }, (canDrag ? '⠿ ' : ''), cancelTag(r), r.title || '—', tripBtn(r)),
+      h('div', { class: 't' }, (canDrag ? '⠿ ' : ''), cancelTag(r), r.title || '—', tripBtn(r), warehouseBtn(r)),
       h('div', { class: 'm' }, metaLine(r)),
       infoNode(r),
       r.planned ? planBar(r) : h('div', { class: 'ids' }, 'мер. ' + r.eventId + ' · усл. ' + r.eventServiceId, h('span', { class: 'stat' + (full ? ' full' : '') }, ` ${r.stats.filled}/${r.stats.total}`)));
@@ -868,7 +895,7 @@
         const full = r.stats.filled >= r.stats.total;
         tbody.append(h('tr', { class: (r.cancelled ? 'cancelled' : '') + (r.planned ? ' planned' : '') },
           h('td', { class: 'ev' },
-            h('div', { class: 't' }, cancelTag(r), r.title || '—', tripBtn(r)),
+            h('div', { class: 't' }, cancelTag(r), r.title || '—', tripBtn(r), warehouseBtn(r)),
             h('div', { class: 'm' }, metaLine(r)),
             infoNode(r),
             r.planned ? planBar(r) : h('div', { class: 'ids' }, h('span', { title: 'ID мероприятия' }, 'мер. ' + r.eventId), ' · ', h('span', { title: 'ID услуги' }, 'усл. ' + r.eventServiceId)),

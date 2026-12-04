@@ -161,6 +161,9 @@ export function buildRow(item) {
 
   const title = eventTitle(ev);
   const clean = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  const city = clean(ev.city || ev.location?.city);
+  const street = clean(ev.location?.street);
+  const address = clean(ev.venue_address) || (street ? [city, street, clean(ev.location?.building)].filter(Boolean).join(', ') : city);
   // «информация» мероприятия в BMS: дополнительная информация и описание (без повтора названия)
   const info = [clean(ev.additional_info), clean(ev.event_description)].filter((s, i, a) => s && s !== title && a.indexOf(s) === i).join(' · ');
   return {
@@ -171,7 +174,9 @@ export function buildRow(item) {
     end: typeof ev.end_time === 'string' ? ev.end_time.slice(0, 5) : '',
     league: ev.league?.short_name || ev.league?.full_name || (isFhm(item) ? 'ФХМ' : ''),
     title,
-    city: clean(ev.city || (ev.location && ev.location.city)),
+    city,
+    address,
+    project: clean(item.project?.name),
     sport: clean(ev.sport_type && ev.sport_type.name),
     info,
     service: item.service ? item.service.name : '',

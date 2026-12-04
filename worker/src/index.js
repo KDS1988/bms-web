@@ -399,6 +399,19 @@ async function route(req, env, url, ctx) {
     }));
   }
 
+  if (path === '/api/warehouse/service' && req.method === 'GET') {
+    need('board', 'editor');
+    const id = Number(url.searchParams.get('id'));
+    if (!Number.isSafeInteger(id) || id <= 0) throw new HttpError(400, 'Нужен ID услуги БМС');
+    const service = await cached(`warehouse-service|${id}`, 20_000,
+      () => client.get(`projects/event_service/${id}`, undefined, AbortSignal.timeout(8_000)));
+    const spec = service?.service_live_broadcast || service?.service_studio || service?.service_video_shoot_with_output;
+    const counts = [spec?.dynamic_cameras, spec?.static_cameras]
+      .filter(n => n !== null && n !== undefined && n !== '').map(Number)
+      .filter(n => Number.isSafeInteger(n) && n >= 0);
+    return { project: service?.project?.name || '', cameras: counts.length ? counts.reduce((sum, n) => sum + n, 0) : null };
+  }
+
   // ---- мероприятия-черновики
   if (path === '/api/plans' && req.method === 'GET') {
     need('board'); checkRange(from, to);
