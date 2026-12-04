@@ -37,13 +37,14 @@ export function roleGroupKey(lineName) {
 }
 
 const serviceName = item => normalizeFio(item.service?.name).toLowerCase();
+export const isBoardService = name => TARGET_SERVICES.includes(normalizeFio(name).toLowerCase());
 const isFhm = item => {
   const league = item.event?.league;
   return [item.project?.name, league?.short_name, league?.full_name].some(name => FHM_NAME.test(normalizeFio(name)));
 };
 
 export function isTargetItem(item) {
-  if (!item || !TARGET_SERVICES.includes(serviceName(item))) return false;
+  if (!item || !isBoardService(item.service?.name)) return false;
   return !isFhm(item) || !FHM_EXCLUDED_CATEGORIES.includes(normalizeFio(item.service_category).toUpperCase());
 }
 
@@ -51,7 +52,8 @@ export function isTargetItem(item) {
 export function withEventServices(items, events) {
   const byId = new Map(items.filter(Boolean).map(item => [item.id, item]));
   for (const event of events) {
-    for (const service of event?.event_services || []) {
+    if (!Array.isArray(event?.event_services)) continue;
+    for (const service of event.event_services) {
       if (!service?.id || !service.service) continue;
       const current = byId.get(service.id);
       if (current) {
@@ -63,7 +65,8 @@ export function withEventServices(items, events) {
         });
         continue;
       }
-      const item = { ...service, event };
+      const item = { ...service, event, event_service_lines: [],
+        additional_services: Array.isArray(service.additional_services) ? service.additional_services : [] };
       const type = serviceName(item);
       if (type === STUDIO_SERVICE || (TARGET_SERVICES.includes(type) && isFhm(item))) byId.set(service.id, item);
     }
@@ -164,8 +167,8 @@ export function buildRow(item) {
     eventServiceId: item.id,
     eventId: ev.id,
     date: ev.date,
-    start: ev.start_time ? ev.start_time.substring(0, 5) : '',
-    end: ev.end_time ? ev.end_time.substring(0, 5) : '',
+    start: typeof ev.start_time === 'string' ? ev.start_time.slice(0, 5) : '',
+    end: typeof ev.end_time === 'string' ? ev.end_time.slice(0, 5) : '',
     league: ev.league?.short_name || ev.league?.full_name || (isFhm(item) ? 'ФХМ' : ''),
     title,
     city: clean(ev.city || (ev.location && ev.location.city)),

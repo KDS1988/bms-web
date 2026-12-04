@@ -52,11 +52,11 @@
 
   const bases = (CFG.API_URLS && CFG.API_URLS.length ? CFG.API_URLS : [CFG.API_URL]);
   let baseIdx = 0;
-  async function api(path, { method = 'GET', body, query } = {}) {
+  async function api(path, { method = 'GET', body, query, timeout } = {}) {
     if (DEMO) return window.DEMO(path, { method, body }, query || (body || {}));
     const qs = query ? '?' + new URLSearchParams(query).toString() : '';
     const doFetch = (b = bases[baseIdx]) => fetch(b + path + qs, {
-      method,
+      method, signal: timeout ? AbortSignal.timeout(timeout) : undefined,
       headers: { ...(S.token ? { authorization: 'Bearer ' + S.token } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -80,7 +80,6 @@
     if (r.status === 403 && data.code === 'access_revoked' && S.token) {
       logout();
       $('loginErr').textContent = data.error;
-      initGoogle();
     }
     if (r.status === 403 && data.code === 'access_denied' && S.token) refreshAccess();
     if (!r.ok) { const e = new Error(data.error || ('Ошибка ' + r.status)); e.code = data.code; e.retryAt = data.retryAt; e.status = r.status; throw e; }
@@ -88,10 +87,16 @@
   }
 
   // ---------- вход
+  function showLogin() {
+    $('startup').hidden = true;
+    $('login').hidden = false;
+    initGoogle();
+  }
   function logout() {
     window.FhmCalendar?.clear();
     S.token = null; S.user = null; try { sessionStorage.removeItem('bms_token'); } catch (e) { /* ok */ }
-    $('top').hidden = true; document.querySelectorAll('.view').forEach(v => { v.hidden = true; }); $('login').hidden = false;
+    $('top').hidden = true; document.querySelectorAll('.view').forEach(v => { v.hidden = true; });
+    showLogin();
   }
   async function onGoogle(resp) {
     $('loginErr').textContent = '';
@@ -654,17 +659,17 @@
   }
   // если месяц целиком не загрузился из-за сети — грузим понедельно: ответы маленькие и не рвутся
   async function fetchBoard(q) {
-    try { return await api('/api/board', { query: q }); }
+    try { return await api('/api/board', { query: q, timeout: 20_000 }); }
     catch (e) {
-      if (!e.network) throw e;
+      if (!e.network && e.status !== 504) throw e;
       const day = 864e5, parts = [];
       for (let d = new Date(q.from + 'T00:00:00Z'); iso(d) <= q.to; d = new Date(d.getTime() + 7 * day)) {
         const b = iso(new Date(d.getTime() + 6 * day));
         parts.push({ ...q, from: iso(d), to: b < q.to ? b : q.to });
       }
       const res = [];
-      for (const pq of parts) res.push(await api('/api/board', { query: pq }));
-      banner('Сеть нестабильна: доска загружена по неделям. Если так всегда — проверьте VPN, блокировщики или смените сеть.');
+      for (const pq of parts) res.push(await api('/api/board', { query: pq, timeout: 20_000 }));
+      banner('Доска загружена по неделям.');
       return { days: res.flatMap(x => x.days), leagues: [...new Set(res.flatMap(x => x.leagues))].sort(), total: res.reduce((n, x) => n + x.total, 0),
         stale: res.some(x => x.stale), generatedAt: Math.min(...res.map(x => x.generatedAt || Date.now())) };
     }
@@ -676,9 +681,16 @@
     const data = await fetchBoard(q);
     if (my !== boardReq || month !== S.month || all !== S.all) return;   // пока ждали — переключили месяц: старый ответ выбрасываем
     lastBoardAt = Date.now();
-    try { S.order = (await api('/api/order', { query: { ...range() } })).orders || {}; } catch (e) { /* порядок необязателен */ }
-    try { const pl = await api('/api/plans', { query: { ...range() } }); S.plans = pl.plans || []; S.trips = {}; (pl.trips || []).forEach(k => { S.trips[k] = true; }); } catch (e) { /* черновики и паровозики необязательны */ }
+    const [order, plans] = await Promise.allSettled([
+      api('/api/order', { query: range(), timeout: 3_000 }),
+      api('/api/plans', { query: range(), timeout: 3_000 }),
+    ]);
     if (my !== boardReq || month !== S.month || all !== S.all) return;
+    if (order.status === 'fulfilled') S.order = order.value.orders || {};
+    if (plans.status === 'fulfilled') {
+      S.plans = plans.value.plans || [];
+      S.trips = Object.fromEntries((plans.value.trips || []).map(key => [key, true]));
+    }
     S.boardRaw = data; S.board = mergePlans(data); renderBoard();
     linkPlans();
     if (data.generatedAt) {
@@ -1126,7 +1138,7 @@
   }
 
   function start() {
-    $('login').hidden = true; $('top').hidden = false;
+    $('startup').hidden = true; $('login').hidden = true; $('top').hidden = false;
     if (!S.month) { try { S.month = sessionStorage.getItem('bms_month'); } catch (e) { /* ok */ } }
     if (!S.month) S.month = curMonth();
     window.Studios.init();
@@ -1171,8 +1183,11 @@
     let t = null; try { t = sessionStorage.getItem('bms_token'); } catch (e) { /* ok */ }
     if (t) {
       S.token = t;
-      api('/api/me').then(d => { S.user = d.user; start(); }).catch(() => { logout(); initGoogle(); });
-    } else { $('login').hidden = false; initGoogle(); }
+      api('/api/me', { timeout: 6_000 }).then(d => { S.user = d.user; start(); }).catch(error => {
+        if (S.token) logout();
+        $('loginErr').textContent = error.message;
+      });
+    } else { showLogin(); }
   }
   });
 })();

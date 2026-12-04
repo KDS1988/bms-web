@@ -64,7 +64,7 @@ test('доска добавляет услуги из списка меропр�
       { id: 103, service: { name: 'Прямая трансляция' }, service_category: 'D' },
       { id: 104, service: { name: 'Студия' }, service_category: 'F' },
     ],
-  }];
+  }, { id: 3, event_services: {} }];
   const items = withEventServices([assigned], events);
   const rows = buildBoard(items).days.flatMap(day => day.rows);
   assert.deepEqual(rows.map(row => row.eventServiceId), [100, 101, 103]);
@@ -114,6 +114,18 @@ const fakeFetch = routes => async (url, opts) => {
   const res = typeof r === 'function' ? r(opts) : r;
   return new Response(res.body === undefined ? '' : (typeof res.body === 'string' ? res.body : JSON.stringify(res.body)), { status: res.status || 200 });
 };
+
+test('БМС: прерванная загрузка доски не повторяет запрос', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const client = new BmsClient(async () => 'token', async (url, { signal }) => {
+    calls++;
+    controller.abort(new DOMException('БМС не отвечает', 'TimeoutError'));
+    signal.throwIfAborted();
+  });
+  await assert.rejects(client.get('projects/event/list', {}, controller.signal), { name: 'TimeoutError' });
+  assert.equal(calls, 1);
+});
 
 test('assignEmployee: два шага, для ВР — логистика и допуслуги', async () => {
   const calls = [];

@@ -3,7 +3,7 @@
  * Фронтенд (GitHub Pages) получает только готовые данные и не видит токенов BMS.
  */
 import { BmsClient, fetchAssignments, fetchEvents, assignEmployee, updateAssignment, VR_LINE_NAME } from './bms.js';
-import { buildBoard, roleGroupKey, withEventServices } from './board.js';
+import { buildBoard, isBoardService, roleGroupKey, withEventServices } from './board.js';
 import { sanitizePlan } from './plans.js';
 import { parseSourceRow, sanitizePatch, isVisibleStudioMatch, buildVrStats, autoLabel, VR_LABELS } from './studios.js';
 import { buildStaff, buildCandidates, buildCandidatesFromList, dateRange } from './staff.js';
@@ -89,7 +89,7 @@ function cached(key, ttlMs, fn) {
 }
 const clearCache = () => cache.clear();
 const loadEvents = (client, from, to) => cached(`bms-events|${from}|${to}`, 60_000,
-  () => fetchEvents(client, from, to));
+  () => fetchEvents(client, from, to, AbortSignal.timeout(8_000)));
 
 async function effectiveAccess(email, env) {
   const fixed = roleFor(email, env);
@@ -127,18 +127,42 @@ function buildFresh(env, client, key, from, to, all) {
   const p = (async () => {
     const t0 = Date.now();
     const [assignments, events] = await Promise.all([
-      fetchAssignments(client, from, to),
+      fetchAssignments(client, from, to, AbortSignal.timeout(16_000)),
       loadEvents(client, from, to).catch(error => { console.error('board events', String(error.message || error)); return []; }),
     ]);
     const items = withEventServices(assignments, events);
     const board = buildBoard(items, { all });
     board.meta = { items: items.length, fetchMs: Date.now() - t0 };
     board.generatedAt = Date.now();
-    await sessionStub(env).snapPut(key, board.generatedAt, await gzip(JSON.stringify(board)));
+    try { await sessionStub(env).snapPut(key, board.generatedAt, await gzip(JSON.stringify(board))); }
+    catch (error) { console.error('board snapshot', String(error.message || error)); }
     return board;
   })().finally(() => inflightBoard.delete(key));
   inflightBoard.set(key, p);
   return p;
+}
+
+async function readBoardSnapshot(env, key, from, to, all) {
+  try {
+    const stub = sessionStub(env);
+    let snap = await stub.snapGet(key);
+    const legacy = !snap.data;
+    if (legacy) snap = await stub.snapGet(`board-v2|${from}|${to}|${all}`);
+    if (!snap.data) return null;
+    const board = JSON.parse(await gunzip(snap.data));
+    if (legacy && !all) {
+      // Старый снимок уже исключает категории ФХМ E/F. Применяем актуальный фильтр типов услуг.
+      board.days = board.days.map(day => ({ ...day, rows: day.rows.filter(row => isBoardService(row.service)) }))
+        .filter(day => day.rows.length);
+      const rows = board.days.flatMap(day => day.rows);
+      board.total = rows.length;
+      board.leagues = [...new Set(rows.map(row => row.league).filter(Boolean))].sort();
+    }
+    return { ...board, stale: legacy || snap.at < snap.lw || Date.now() - snap.at > 20_000 };
+  } catch (error) {
+    console.error('board snapshot read', String(error.message || error));
+    return null;
+  }
 }
 
 function studioBoardView({ days, stale, generatedAt }) {
@@ -315,21 +339,20 @@ async function route(req, env, url, ctx) {
     const all = studioBoard || url.searchParams.get('all') === '1';
     const project = data => studioBoard ? studioBoardView(data) : data;
     const key = boardKey(from, to, all);
-    if (url.searchParams.get('fresh') !== '1') {
-      const snap = await sessionStub(env).snapGet(key);
-      if (snap.data) {
-        const board = JSON.parse(await gunzip(snap.data));
-        const stale = snap.at < snap.lw || Date.now() - snap.at > 20_000;   // после записи в BMS или старше 20 с
-        if (stale && Date.now() - snap.at > 60_000) {
-          // снимок старый — ждём свежий сами; если BMS не отвечает, честно говорим об этом
-          try { return project({ ...(await buildFresh(env, client, key, from, to, all)), stale: false }); }
-          catch (e) { return project({ ...board, stale: true, refreshError: String(e.message || e).slice(0, 200) }); }
-        }
-        if (stale) ctx.waitUntil(buildFresh(env, client, key, from, to, all).catch(e => console.error('refresh', String(e))));
-        return project({ ...board, stale });
-      }
+    const snapshot = await readBoardSnapshot(env, key, from, to, all);
+    const update = () => buildFresh(env, client, key, from, to, all);
+    if (snapshot && url.searchParams.get('fresh') !== '1') {
+      if (snapshot.stale) ctx.waitUntil(update().catch(e => console.error('refresh', String(e))));
+      return project(snapshot);
     }
-    return project({ ...(await buildFresh(env, client, key, from, to, all)), stale: false });
+    try { return project({ ...(await update()), stale: false }); }
+    catch (error) {
+      const timedOut = error.name === 'TimeoutError';
+      const message = timedOut ? 'БМС не успела обновить доску' : String(error.message || error).slice(0, 200);
+      if (snapshot) return project({ ...snapshot, stale: true, refreshError: message });
+      if (timedOut) throw new HttpError(504, message);
+      throw error;
+    }
   }
 
   if (path === '/api/order') {

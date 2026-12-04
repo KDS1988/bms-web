@@ -61,7 +61,7 @@ export class BmsClient {
     this.fetch = (...args) => (fetchImpl || globalThis.fetch)(...args);
   }
 
-  async #request(method, path, { params, body, raw } = {}) {
+  async #request(method, path, { params, body, raw, signal } = {}) {
     const qs = params
       ? '?' + Object.entries(params).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')
       : '';
@@ -70,11 +70,12 @@ export class BmsClient {
     let lastErr;
 
     for (let attempt = 1; attempt <= 3; attempt++) {
+      signal?.throwIfAborted();
       let resp;
       try {
         const token = await this.getToken(force);
         resp = await bmsFetch(this.fetch, rel, {
-          method,
+          method, signal,
           headers: {
             authorization: `Bearer ${token}`,
             ...(raw !== undefined ? { 'content-type': 'application/x-www-form-urlencoded' } : body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -83,6 +84,7 @@ export class BmsClient {
         });
       } catch (e) {
         // сетевой сбой — повторяем (только если это не ошибка входа)
+        signal?.throwIfAborted();
         if (e instanceof BmsError) throw e;
         lastErr = e;
         await sleep(400 * attempt);
@@ -107,7 +109,7 @@ export class BmsClient {
     throw lastErr || new BmsError(`BMS ${method} ${path}: нет ответа`, 0, '');
   }
 
-  get(path, params) { return this.#request('GET', path, { params }); }
+  get(path, params, signal) { return this.#request('GET', path, { params, signal }); }
   post(path, body) { return this.#request('POST', path, { body }); }
   put(path, body) { return this.#request('PUT', path, { body }); }
   /** Как делает сам BMS при «Отправить назначение»: тело — id назначения простым текстом. */
@@ -116,26 +118,26 @@ export class BmsClient {
 }
 
 /** Все назначения за период: первая страница, остальные — параллельно. */
-export async function fetchAssignments(client, dateFrom, dateTo) {
+export async function fetchAssignments(client, dateFrom, dateTo, signal) {
   const q = page => ({
     page, size: 100, order_by: '+date,start_time,id', date__gte: dateFrom, date__lte: dateTo,
   });
-  const first = await client.get('projects/assignment_table/technical', q(1));
+  const first = await client.get('projects/assignment_table/technical', q(1), signal);
   let items = first.items || [];
   const pages = first.pages || 1;
   if (pages > 1) {
     const rest = await Promise.all(
-      Array.from({ length: pages - 1 }, (_, i) => client.get('projects/assignment_table/technical', q(i + 2)))
+      Array.from({ length: pages - 1 }, (_, i) => client.get('projects/assignment_table/technical', q(i + 2), signal))
     );
     for (const p of rest) items = items.concat(p.items || []);
   }
   return items;
 }
 
-export async function fetchEvents(client, from, to) {
+export async function fetchEvents(client, from, to, signal) {
   const loadPage = page => client.get('projects/event/list', {
     page, size: 100, date__gte: from, date__lte: to, order_by: 'date,start_time,-id',
-  });
+  }, signal);
   const first = await loadPage(1);
   const items = [...first.items];
   for (let page = 2; page <= first.pages; page += 5) {
