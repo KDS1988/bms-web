@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBoard, buildRow, isTargetItem } from '../src/board.js';
+import { buildBoard, buildRow, isTargetItem, withEventServices } from '../src/board.js';
 import { BmsClient, assignEmployee, updateAssignment, AlreadyExistsError } from '../src/bms.js';
 import { findMissingRates, fixRates } from '../src/rates.js';
 import { buildStaff, buildCandidates, buildCandidatesFromList, dateRange } from '../src/staff.js';
@@ -29,13 +29,49 @@ const item = (over = {}) => ({
   ...over,
 });
 
-test('фильтр доски: только нужные услуги, без ФХМ', () => {
+test('фильтр доски: прямые трансляции, студии и ФХМ кроме E и F', () => {
   assert.equal(isTargetItem(item()), true);
+  assert.equal(isTargetItem(item({ service: { name: 'Студия' }, service_category: 'E' })), true);
   assert.equal(isTargetItem(item({ service: { name: 'Запись' } })), false);
-  const bad = item(); bad.event.league.short_name = 'ФХМ';
+  const fhm = item(); fhm.event.league.short_name = 'ФХМ';
+  for (const service_category of ['A', 'B', 'C', 'D', 'X', null]) {
+    assert.equal(isTargetItem({ ...fhm, service_category }), true);
+  }
+  assert.equal(isTargetItem({ ...fhm, service_category: 'E' }), false);
+  assert.equal(isTargetItem({ ...fhm, service: { name: 'Студия' }, service_category: ' f ' }), false);
+  assert.equal(isTargetItem(item({ project: { name: 'ФХМ_26' }, service: { name: 'Ретрансляция' }, service_category: 'C' })), true);
+  const fullName = item({ service_category: 'F' });
+  fullName.event.league = { full_name: 'Федерация хоккея Москвы' };
+  assert.equal(isTargetItem(fullName), false);
   const hltr = item(); hltr.event.league.short_name = 'ХЛТР';
   assert.equal(isTargetItem(hltr), true);
-  assert.equal(isTargetItem(bad), false);
+});
+
+test('доска добавляет услуги из списка мероприятий и сохраняет технические назначения', () => {
+  const assigned = item();
+  const events = [{
+    ...assigned.event,
+    event_services: [
+      { id: 100, service: { name: 'Прямая трансляция' } },
+      { id: 101, service: { name: 'Студия' } },
+      { id: 102, service: { name: 'Запись' } },
+    ],
+  }, {
+    ...assigned.event, id: 2,
+    league: { short_name: 'ФХМ' },
+    event_services: [
+      { id: 103, service: { name: 'Прямая трансляция' }, service_category: 'D' },
+      { id: 104, service: { name: 'Студия' }, service_category: 'F' },
+    ],
+  }];
+  const items = withEventServices([assigned], events);
+  const rows = buildBoard(items).days.flatMap(day => day.rows);
+  assert.deepEqual(rows.map(row => row.eventServiceId), [100, 101, 103]);
+  assert.equal(rows[0].slots.vr[0].employee.name, 'Иванов Иван');
+  assert.equal(rows[1].service, 'Студия');
+  assert.equal(rows[1].eventId, assigned.event.id);
+  assert.equal(rows[1].stats.total, 0);
+  assert.ok(buildBoard(items, { all: true }).days.flatMap(day => day.rows).some(row => row.eventServiceId === 104));
 });
 
 test('buildBoard: строка, слоты и статистика', () => {

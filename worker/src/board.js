@@ -5,9 +5,10 @@
  * без зависимостей от Workers — поэтому покрывается обычными тестами.
  */
 
-export const TARGET_SERVICES = ['Прямая трансляция', 'Студия'];
-// Категории, которые целиком пропускаем (однокамерные ФХМ). ХЛТР («Трудовые резервы») с ноября многокамерные — показываем
-export const EXCLUDED_LEAGUES = ['ФХМ'];
+const STUDIO_SERVICE = 'студия';
+const TARGET_SERVICES = ['прямая трансляция', STUDIO_SERVICE];
+const FHM_NAME = /(?:^|[^\p{L}\p{N}])(?:фхм|федерация хоккея москвы)(?=$|[^\p{L}\p{N}])/iu;
+const FHM_EXCLUDED_CATEGORIES = ['E', 'F'];
 export const CONTRACTOR_RE = /^(ИП|СЗ|АНО|ООО|ОГАУ)(\s|$)/i;
 
 /** Колонки таблицы в порядке показа. `test` проверяется сверху вниз, первое совпадение побеждает
@@ -35,11 +36,39 @@ export function roleGroupKey(lineName) {
   return g ? g.key : 'other';
 }
 
+const serviceName = item => normalizeFio(item.service?.name).toLowerCase();
+const isFhm = item => {
+  const league = item.event?.league;
+  return [item.project?.name, league?.short_name, league?.full_name].some(name => FHM_NAME.test(normalizeFio(name)));
+};
+
 export function isTargetItem(item) {
-  if (!item || !item.service || !TARGET_SERVICES.includes(item.service.name)) return false;
-  const league = item.event && item.event.league ? item.event.league.short_name : null;
-  if (league && EXCLUDED_LEAGUES.includes(league)) return false;
-  return true;
+  if (!item?.service) return false;
+  if (isFhm(item)) return !FHM_EXCLUDED_CATEGORIES.includes(normalizeFio(item.service_category).toUpperCase());
+  return TARGET_SERVICES.includes(serviceName(item));
+}
+
+/** Список мероприятий дополняет техническую доску услугами без технических назначений. */
+export function withEventServices(items, events) {
+  const byId = new Map(items.filter(Boolean).map(item => [item.id, item]));
+  for (const event of events) {
+    for (const service of event?.event_services || []) {
+      if (!service?.id || !service.service) continue;
+      const current = byId.get(service.id);
+      if (current) {
+        byId.set(service.id, {
+          ...current,
+          service: current.service || service.service,
+          project: current.project?.name ? current.project : service.project,
+          service_category: current.service_category || service.service_category,
+        });
+        continue;
+      }
+      const item = { ...service, event };
+      if (serviceName(item) === STUDIO_SERVICE || isFhm(item)) byId.set(service.id, item);
+    }
+  }
+  return [...byId.values()];
 }
 
 export function eventTitle(event) {
@@ -137,7 +166,7 @@ export function buildRow(item) {
     date: ev.date,
     start: ev.start_time ? ev.start_time.substring(0, 5) : '',
     end: ev.end_time ? ev.end_time.substring(0, 5) : '',
-    league: ev.league ? ev.league.short_name : '',
+    league: ev.league?.short_name || ev.league?.full_name || (isFhm(item) ? 'ФХМ' : ''),
     title,
     city: clean(ev.city || (ev.location && ev.location.city)),
     sport: clean(ev.sport_type && ev.sport_type.name),

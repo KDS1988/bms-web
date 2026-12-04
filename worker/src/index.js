@@ -3,7 +3,7 @@
  * Фронтенд (GitHub Pages) получает только готовые данные и не видит токенов BMS.
  */
 import { BmsClient, fetchAssignments, fetchEvents, assignEmployee, updateAssignment, VR_LINE_NAME } from './bms.js';
-import { buildBoard, roleGroupKey } from './board.js';
+import { buildBoard, roleGroupKey, withEventServices } from './board.js';
 import { sanitizePlan } from './plans.js';
 import { parseSourceRow, sanitizePatch, isVisibleStudioMatch, buildVrStats, autoLabel, VR_LABELS } from './studios.js';
 import { buildStaff, buildCandidates, buildCandidatesFromList, dateRange } from './staff.js';
@@ -88,6 +88,8 @@ function cached(key, ttlMs, fn) {
   return p;
 }
 const clearCache = () => cache.clear();
+const loadEvents = (client, from, to) => cached(`bms-events|${from}|${to}`, 60_000,
+  () => fetchEvents(client, from, to));
 
 async function effectiveAccess(email, env) {
   const fixed = roleFor(email, env);
@@ -119,11 +121,16 @@ async function gunzip(u8) {
 
 // Снимок месяца: один запрос в BMS на всех, остальные получают готовое из хранилища.
 const inflightBoard = new Map();
+const boardKey = (from, to, all) => `board-v2|${from}|${to}|${all}`;
 function buildFresh(env, client, key, from, to, all) {
   if (inflightBoard.has(key)) return inflightBoard.get(key);
   const p = (async () => {
     const t0 = Date.now();
-    const items = await fetchAssignments(client, from, to);
+    const [assignments, events] = await Promise.all([
+      fetchAssignments(client, from, to),
+      loadEvents(client, from, to).catch(error => { console.error('board events', String(error.message || error)); return []; }),
+    ]);
+    const items = withEventServices(assignments, events);
     const board = buildBoard(items, { all });
     board.meta = { items: items.length, fetchMs: Date.now() - t0 };
     board.generatedAt = Date.now();
@@ -282,8 +289,7 @@ async function route(req, env, url, ctx) {
     try {
       const result = await sessionStub(env).fhmCalendar(from, to, false);
       if (!result.calendar) return { ids: {}, available: false };
-      const events = await cached(`fhm-bms-events|${from}|${to}`, 60_000,
-        () => fetchEvents(makeClient(env), from, to));
+      const events = await loadEvents(makeClient(env), from, to);
       return { ids: matchFhmBmsIds(result.calendar.matches, events), available: true };
     } catch {
       return { ids: {}, available: false };
@@ -308,7 +314,7 @@ async function route(req, env, url, ctx) {
     need(studioBoard ? 'studios' : 'board'); checkRange(from, to);
     const all = studioBoard || url.searchParams.get('all') === '1';
     const project = data => studioBoard ? studioBoardView(data) : data;
-    const key = `board|${from}|${to}|${all}`;
+    const key = boardKey(from, to, all);
     if (url.searchParams.get('fresh') !== '1') {
       const snap = await sessionStub(env).snapGet(key);
       if (snap.data) {
@@ -657,7 +663,7 @@ export default {
       const ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
       const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
       const from = `${ym}-01`, to = `${ym}-${String(last).padStart(2, '0')}`;
-      ctx.waitUntil(buildFresh(env, client, `board|${from}|${to}|false`, from, to, false).catch(e => console.error('cron', String(e))));
+      ctx.waitUntil(buildFresh(env, client, boardKey(from, to, false), from, to, false).catch(e => console.error('cron', String(e))));
     }
   },
 };
