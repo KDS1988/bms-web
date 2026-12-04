@@ -452,10 +452,10 @@
       onclick: e => { e.stopPropagation(); if (canEdit()) toggleTrip(r); } }, '🚂');
   }
 
-  const warehousePending = new Set(), warehouseSent = new Set();
+  const warehousePending = new Set();
   async function sendWarehouse(row) {
     const id = row.eventServiceId;
-    if (!canEdit() || warehousePending.has(id) || warehouseSent.has(id)) return;
+    if (!canEdit() || warehousePending.has(id)) return;
     warehousePending.add(id);
     try {
       if (DEMO) { toast('Демо: событие готово к отправке на склад'); return; }
@@ -465,17 +465,16 @@
       });
       repaint();
       const result = await request;
-      warehouseSent.add(id);
       toast(result.alreadySent ? 'Событие уже есть в таблице склада' : 'Событие отправлено в таблицу склада');
     } catch (error) { toast(error.message, true); }
     finally { warehousePending.delete(id); repaint(); }
   }
   function warehouseBtn(row) {
     if (!canEdit()) return null;
-    const waiting = warehousePending.has(row.eventServiceId), sent = warehouseSent.has(row.eventServiceId);
-    const label = sent ? 'Событие отправлено на склад' : waiting ? 'Отправляю на склад…' : 'Отправить на склад';
+    const waiting = warehousePending.has(row.eventServiceId);
+    const label = waiting ? 'Отправляю на склад…' : 'Отправить на склад';
     return h('button', { type: 'button', class: 'tripbtn warehousebtn', title: label, 'aria-label': label,
-      disabled: waiting || sent, onclick: event => { event.stopPropagation(); sendWarehouse(row); } }, sent ? '✓' : waiting ? '…' : '📦');
+      disabled: waiting, onclick: event => { event.stopPropagation(); sendWarehouse(row); } }, waiting ? '…' : '📦');
   }
 
   // ---------- мероприятия-черновики: событие уже известно, а в BMS его ещё нет

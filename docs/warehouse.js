@@ -2,6 +2,7 @@
   const SPREADSHEET = 'https://sheets.googleapis.com/v4/spreadsheets/1P7n9C6i0nq-MM285R2Pwhi7Fc7yAvP21dxjkHC-U5Ys';
   const SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
   const METADATA_KEY = 'bms_warehouse_service';
+  const SHEET_ID = 0;
   let credentials = null, pending = null;
 
   function authorize(clientId, email) {
@@ -45,11 +46,66 @@
     return values;
   }
 
+  async function googleError(response) {
+    if (response?.status === 401) {
+      credentials = null;
+      throw new Error('Срок доступа к Google Таблицам истёк. Нажмите кнопку ещё раз.');
+    }
+    if (response?.status === 403) {
+      const { error } = await response.json().catch(() => ({}));
+      if (error?.details?.some(item => item.reason === 'SERVICE_DISABLED')) throw new Error('Для BMS Web нужно включить Google Sheets API в Google Cloud.');
+      throw new Error('Этот Google-аккаунт не может редактировать складскую таблицу.');
+    }
+    throw new Error('Google Таблицы не подтвердили отправку. Попробуйте снова.');
+  }
+
+  function googleRequest(path, headers, body) {
+    return fetch(SPREADSHEET + path, {
+      method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(15_000),
+    }).catch(() => null);
+  }
+
+  async function readState(headers, metadataId, serviceId) {
+    const fields = 'developerMetadata,sheets(properties(gridProperties(rowCount),sheetId),developerMetadata,data(rowData(values(userEnteredValue)),rowMetadata(developerMetadata)))';
+    const table = await googleRequest(':getByDataFilter?fields=' + encodeURIComponent(fields), headers, {
+      dataFilters: [{ gridRange: { sheetId: SHEET_ID, startRowIndex: 0 } }],
+    });
+    if (!table?.ok) await googleError(table);
+    const { sheets, developerMetadata } = await table.json();
+    const sheet = sheets?.find(item => item.properties.sheetId === SHEET_ID);
+    if (!sheet) throw new Error('Не найден лист складской таблицы.');
+    const grid = sheet.data?.[0];
+    const marker = [
+      ...(developerMetadata || []), ...(sheet.developerMetadata || []),
+      ...(grid?.rowMetadata || []).flatMap(info => info.developerMetadata || []),
+    ].find(item => item.metadataId === metadataId);
+    if (marker && (marker.metadataKey !== METADATA_KEY || marker.metadataValue.split('|')[0] !== serviceId)) {
+      throw new Error('Не удалось проверить отметку об отправке на склад.');
+    }
+    return { rows: grid?.rowData || [], rowCount: sheet.properties.gridProperties.rowCount, marker };
+  }
+
+  function recordedRow({ rows, marker }, expected) {
+    if (!marker) return -1;
+    const range = marker.location?.dimensionRange;
+    if (range?.sheetId === SHEET_ID) {
+      const cells = rows[range.startIndex]?.values;
+      return cells?.[0]?.userEnteredValue && cells?.[1]?.userEnteredValue ? range.startIndex : -1;
+    }
+    if (!marker.location?.spreadsheet) return -1;
+    // У прежних записей отметка была общей. Сверяем данные, учитывая строки, отправленные до добавления колонки C.
+    return rows.findIndex((row, i) => i >= 2 && expected.every(({ userEnteredValue }, col) => {
+      if (!userEnteredValue) return true;
+      const actual = row.values?.[col]?.userEnteredValue;
+      if (col === 2 && !actual) return true;
+      return actual?.stringValue === userEnteredValue.stringValue && actual?.numberValue === userEnteredValue.numberValue;
+    }));
+  }
+
   async function send(row, { clientId, email, serviceDetails }) {
     const [token, details] = await Promise.all([authorize(clientId, email), serviceDetails()]);
     const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
-    const metadataValue = String(row.eventServiceId);
-    // Уникальный идентификатор Google Sheets защищает от дублей даже при повторе запроса другим сотрудником.
+    const serviceId = String(row.eventServiceId);
     const metadataId = 1_000_000_000 + 2 * Math.abs(row.eventServiceId) + Number(Boolean(row.planned));
     const project = details.project || row.project || row.league || row.title;
     const projectCode = /^([А-ЯЁA-Z]{2,10})(?:_\d{2,4})?$/u.exec(project)?.[1];
@@ -61,31 +117,36 @@
       producer: row.slots.prod.find(s => s.employee && s.status !== 'declined')?.employee.name,
       cameras: details.cameras ?? (row.slots.cam.length || null),
     });
-    const requests = [
-      { appendCells: { sheetId: 0, rows: [{ values }], fields: 'userEnteredValue,userEnteredFormat.numberFormat' } },
-      { createDeveloperMetadata: { developerMetadata: {
-        metadataId, metadataKey: METADATA_KEY, metadataValue, location: { spreadsheet: true }, visibility: 'DOCUMENT',
-      } } },
-    ];
-    const result = await fetch(SPREADSHEET + ':batchUpdate', {
-      method: 'POST', headers, body: JSON.stringify({ requests }), signal: AbortSignal.timeout(15_000),
-    }).catch(() => null);
-    if (result?.ok) return { alreadySent: false };
+    const state = await readState(headers, metadataId, serviceId);
+    const existing = recordedRow(state, values);
+    if (existing >= 0 && !state.marker.location?.spreadsheet) return { alreadySent: true };
+
+    const requests = [];
+    // Удаляем только прочитанную отметку. При одновременной отправке новая отметка имеет другое значение.
+    if (state.marker) requests.push({ deleteDeveloperMetadata: { dataFilter: { developerMetadataLookup: {
+      metadataId, metadataKey: METADATA_KEY, metadataValue: state.marker.metadataValue,
+    } } } });
+    const rowIndex = existing >= 0 ? existing : Math.max(2, state.rows.findLastIndex(r => r.values?.some(c => c.userEnteredValue)) + 1);
+    const range = { sheetId: SHEET_ID, dimension: 'ROWS', startIndex: rowIndex, endIndex: rowIndex + 1 };
+    if (existing < 0) {
+      if (rowIndex >= state.rowCount) requests.push({ appendDimension: { sheetId: SHEET_ID, dimension: 'ROWS', length: 1 } });
+      requests.push(
+        { insertDimension: { range, inheritFromBefore: true } },
+        { updateCells: { start: { sheetId: SHEET_ID, rowIndex, columnIndex: 0 }, rows: [{ values }], fields: 'userEnteredValue,userEnteredFormat.numberFormat' } },
+      );
+    }
+    requests.push({ createDeveloperMetadata: { developerMetadata: {
+      metadataId, metadataKey: METADATA_KEY, metadataValue: serviceId + '|' + crypto.randomUUID(),
+      location: { dimensionRange: range }, visibility: 'DOCUMENT',
+    } } });
+
+    const result = await googleRequest(':batchUpdate', headers, { requests });
+    if (result?.ok) return { alreadySent: existing >= 0 };
     if (!result || result.status === 400 || result.status === 409 || result.status >= 500) {
-      const marker = await fetch(`${SPREADSHEET}/developerMetadata/${metadataId}`, { headers, signal: AbortSignal.timeout(5_000) })
-        .then(response => response.ok ? response.json() : null).catch(() => null);
-      if (marker?.metadataKey === METADATA_KEY && marker.metadataValue === metadataValue) return { alreadySent: true };
+      const current = await readState(headers, metadataId, serviceId);
+      if (recordedRow(current, values) >= 0) return { alreadySent: true };
     }
-    if (result?.status === 401) {
-      credentials = null;
-      throw new Error('Срок доступа к Google Таблицам истёк. Нажмите кнопку ещё раз.');
-    }
-    if (result?.status === 403) {
-      const { error } = await result.json().catch(() => ({}));
-      if (error?.details?.some(item => item.reason === 'SERVICE_DISABLED')) throw new Error('Для BMS Web нужно включить Google Sheets API в Google Cloud.');
-      throw new Error('Этот Google-аккаунт не может редактировать складскую таблицу.');
-    }
-    throw new Error('Google Таблицы не подтвердили отправку. Попробуйте снова.');
+    await googleError(result);
   }
 
   window.Warehouse = { send, clear: () => { credentials = null; } };
