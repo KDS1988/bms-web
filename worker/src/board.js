@@ -43,9 +43,8 @@ const isFhm = item => {
 };
 
 export function isTargetItem(item) {
-  if (!item?.service) return false;
-  if (isFhm(item)) return !FHM_EXCLUDED_CATEGORIES.includes(normalizeFio(item.service_category).toUpperCase());
-  return TARGET_SERVICES.includes(serviceName(item));
+  if (!item || !TARGET_SERVICES.includes(serviceName(item))) return false;
+  return !isFhm(item) || !FHM_EXCLUDED_CATEGORIES.includes(normalizeFio(item.service_category).toUpperCase());
 }
 
 /** Список мероприятий дополняет техническую доску услугами без технических назначений. */
@@ -65,7 +64,8 @@ export function withEventServices(items, events) {
         continue;
       }
       const item = { ...service, event };
-      if (serviceName(item) === STUDIO_SERVICE || isFhm(item)) byId.set(service.id, item);
+      const type = serviceName(item);
+      if (type === STUDIO_SERVICE || (TARGET_SERVICES.includes(type) && isFhm(item))) byId.set(service.id, item);
     }
   }
   return [...byId.values()];

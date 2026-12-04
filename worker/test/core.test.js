@@ -39,7 +39,8 @@ test('фильтр доски: прямые трансляции, студии �
   }
   assert.equal(isTargetItem({ ...fhm, service_category: 'E' }), false);
   assert.equal(isTargetItem({ ...fhm, service: { name: 'Студия' }, service_category: ' f ' }), false);
-  assert.equal(isTargetItem(item({ project: { name: 'ФХМ_26' }, service: { name: 'Ретрансляция' }, service_category: 'C' })), true);
+  assert.equal(isTargetItem(item({ project: { name: 'ФХМ_26' }, service: { name: 'Студия' }, service_category: 'C' })), true);
+  assert.equal(isTargetItem(item({ project: { name: 'ФХМ_26' }, service: { name: 'Ретрансляция' }, service_category: 'C' })), false);
   const fullName = item({ service_category: 'F' });
   fullName.event.league = { full_name: 'Федерация хоккея Москвы' };
   assert.equal(isTargetItem(fullName), false);
@@ -72,6 +73,21 @@ test('доска добавляет услуги из списка меропр�
   assert.equal(rows[1].eventId, assigned.event.id);
   assert.equal(rows[1].stats.total, 0);
   assert.ok(buildBoard(items, { all: true }).days.flatMap(day => day.rows).some(row => row.eventServiceId === 104));
+});
+
+test('доска ФХМ отличает услугу «Студия» от «Видеомонтажа» с таким же названием мероприятия', () => {
+  const event = { id: 2, date: '2026-12-05', league: { short_name: 'ФХМ' }, additional_info: 'Студия ФХМ' };
+  const editing = { service: { name: 'Видеомонтаж' }, service_category: 'D' };
+  const items = withEventServices([{ id: 100, event, ...editing }], [{
+    ...event, event_services: [
+      { id: 100, ...editing },
+      { id: 101, ...editing },
+      { id: 102, service: { name: 'Студия' }, service_category: 'D' },
+    ],
+  }]);
+  assert.deepEqual(items.map(row => row.id), [100, 102]);
+  assert.deepEqual(buildBoard(items).days.flatMap(day => day.rows).map(row => [row.eventServiceId, row.service, row.title]),
+    [[102, 'Студия', 'Студия ФХМ']]);
 });
 
 test('buildBoard: строка, слоты и статистика', () => {

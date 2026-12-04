@@ -121,7 +121,7 @@ async function gunzip(u8) {
 
 // Снимок месяца: один запрос в BMS на всех, остальные получают готовое из хранилища.
 const inflightBoard = new Map();
-const boardKey = (from, to, all) => `board-v2|${from}|${to}|${all}`;
+const boardKey = (from, to, all) => `board-v3|${from}|${to}|${all}`;
 function buildFresh(env, client, key, from, to, all) {
   if (inflightBoard.has(key)) return inflightBoard.get(key);
   const p = (async () => {
