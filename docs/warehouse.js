@@ -52,10 +52,11 @@
     // Уникальный идентификатор Google Sheets защищает от дублей даже при повторе запроса другим сотрудником.
     const metadataId = 1_000_000_000 + 2 * Math.abs(row.eventServiceId) + Number(Boolean(row.planned));
     const project = details.project || row.project || row.league || row.title;
+    const projectCode = /^([А-ЯЁA-Z]{2,10})(?:_\d{2,4})?$/u.exec(project)?.[1];
     const values = cells({
       date: row.date,
       project,
-      caption: row.league || project,
+      caption: projectCode || row.league || project,
       address: row.address || row.city,
       producer: row.slots.prod.find(s => s.employee && s.status !== 'declined')?.employee.name,
       cameras: details.cameras ?? (row.slots.cam.length || null),
