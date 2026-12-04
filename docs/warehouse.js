@@ -30,7 +30,7 @@
     return pending;
   }
 
-  function cells({ date, project, address, producer, cameras }) {
+  function cells({ date, project, caption, address, producer, cameras }) {
     const day = new Date(date + 'T00:00:00Z');
     if (!Number.isFinite(+day) || day.toISOString().slice(0, 10) !== date) throw new Error('В карточке нет корректной даты.');
     const values = Array.from({ length: 15 }, () => ({}));
@@ -38,7 +38,7 @@
       userEnteredValue: { numberValue: (+day - Date.UTC(1899, 11, 30)) / 86400000 },
       userEnteredFormat: { numberFormat: { type: 'DATE', pattern: 'dd.MM.yyyy' } },
     };
-    for (const [column, text] of [[1, project], [3, address], [6, producer]]) {
+    for (const [column, text] of [[1, project], [2, caption], [3, address], [6, producer]]) {
       if (text) values[column] = { userEnteredValue: { stringValue: text } };
     }
     if (Number.isSafeInteger(cameras) && cameras >= 0) values[14] = { userEnteredValue: { numberValue: cameras } };
@@ -51,9 +51,11 @@
     const metadataValue = String(row.eventServiceId);
     // Уникальный идентификатор Google Sheets защищает от дублей даже при повторе запроса другим сотрудником.
     const metadataId = 1_000_000_000 + 2 * Math.abs(row.eventServiceId) + Number(Boolean(row.planned));
+    const project = details.project || row.project || row.league || row.title;
     const values = cells({
       date: row.date,
-      project: details.project || row.project || row.league || row.title,
+      project,
+      caption: row.league || project,
       address: row.address || row.city,
       producer: row.slots.prod.find(s => s.employee && s.status !== 'declined')?.employee.name,
       cameras: details.cameras ?? (row.slots.cam.length || null),
