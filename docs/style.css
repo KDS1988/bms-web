@@ -7,6 +7,94 @@
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+
+.winter-garland {
+  position: relative;
+  height: 54px;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 100%, #194241, transparent 75%), linear-gradient(110deg, #102b32, #0d1d2c 60%, #102e36);
+  border-bottom: 1px solid #395c56;
+}
+.winter-garland::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 12px 12px, #dcefff66 1px, transparent 1.6px) 0 2px / 47px 31px,
+              radial-gradient(circle at 23px 10px, #f8efd74d .7px, transparent 1.4px) 0 4px / 69px 27px;
+}
+.winter-lights { position: absolute; inset: 0; display: flex; }
+.winter-swag { position: relative; flex: 1; }
+.winter-swag::before {
+  content: '';
+  position: absolute;
+  inset: -18px 0 auto;
+  height: 43px;
+  border-bottom: 2px solid #71977a;
+  border-radius: 0 0 50% 50% / 0 0 65% 65%;
+}
+.winter-swag > i {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: 10px;
+  height: 14px;
+  transform: translateX(-50%) rotate(var(--tilt, 0deg));
+  border-radius: 40% 40% 48% 48% / 32% 32% 66% 66%;
+  background: radial-gradient(ellipse at 35% 29%, #fffdf2, var(--bulb) 55%, color-mix(in srgb, var(--bulb) 65%, #172125));
+  box-shadow: 0 2px 9px color-mix(in srgb, var(--bulb) 62%, transparent);
+}
+.winter-swag > i::before {
+  content: '';
+  position: absolute;
+  inset: -4px 1px auto;
+  height: 5px;
+  border-radius: 2px 2px 1px 1px;
+  background: linear-gradient(90deg, #53614c, #9aaa79 48%, #65725a);
+}
+.winter-swag > i::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--bulb) 36%, transparent), transparent 70%);
+  animation: winter-glow 4.7s ease-in-out infinite alternate;
+  animation-delay: var(--delay, 0s);
+}
+.winter-swag > i:nth-child(1) { --x: 13%; --y: 17px; --tilt: 17deg; --bulb: #ff8176; --delay: -2s; }
+.winter-swag > i:nth-child(2) { --x: 31%; --y: 25px; --tilt: 8deg; --bulb: #ffd374; --delay: -1s; }
+.winter-swag > i:nth-child(3) { --x: 50%; --y: 28px; --bulb: #8bf0cb; --delay: -4s; }
+.winter-swag > i:nth-child(4) { --x: 69%; --y: 25px; --tilt: -8deg; --bulb: #7fd8ff; --delay: -3s; }
+.winter-swag > i:nth-child(5) { --x: 87%; --y: 17px; --tilt: -17deg; --bulb: #f0a8e8; }
+.winter-swag:nth-child(even) > i:nth-child(1) { --bulb: #7fd8ff; }
+.winter-swag:nth-child(even) > i:nth-child(2) { --bulb: #ff8176; }
+.winter-swag:nth-child(even) > i:nth-child(3) { --bulb: #ffd374; }
+.winter-swag:nth-child(even) > i:nth-child(4) { --bulb: #f0a8e8; }
+.winter-swag:nth-child(even) > i:nth-child(5) { --bulb: #8bf0cb; }
+
+.winter-snow > span {
+  position: absolute;
+  top: var(--y, 7px);
+  left: var(--x);
+  color: #eef9ff;
+  font: var(--size, 10px)/1 'Segoe UI Symbol', 'DejaVu Sans', sans-serif;
+  opacity: .7;
+  text-shadow: 0 0 7px #c5eeff88;
+  animation: winter-drift 6s ease-in-out var(--delay) infinite alternate;
+}
+.winter-snow > span:nth-child(1) { --x: 5%; --y: 33px; --size: 12px; --delay: -2s; }
+.winter-snow > span:nth-child(2) { --x: 15%; --y: 10px; --size: 7px; --delay: -4s; }
+.winter-snow > span:nth-child(3) { --x: 26%; --y: 7px; --size: 13px; --delay: -1s; }
+.winter-snow > span:nth-child(4) { --x: 40%; --y: 12px; --size: 9px; --delay: -3s; }
+.winter-snow > span:nth-child(5) { --x: 58%; --y: 5px; --size: 8px; --delay: -5s; }
+.winter-snow > span:nth-child(6) { --x: 68%; --y: 27px; --size: 12px; --delay: -2s; }
+.winter-snow > span:nth-child(7) { --x: 79%; --y: 7px; --size: 10px; --delay: -4s; }
+.winter-snow > span:nth-child(8) { --x: 94%; --y: 32px; --size: 12px; --delay: -1s; }
+
+@keyframes winter-glow { from { opacity: .35; } to { opacity: .9; } }
+@keyframes winter-drift { from { transform: translate(-4px, -3px) rotate(-8deg); } to { transform: translate(7px, 5px) rotate(12deg); } }
+@media (max-width: 700px) { .winter-swag:nth-child(n+4) { display: none; } }
+@media (prefers-reduced-motion: reduce) { .winter-swag > i::after, .winter-snow > span { animation: none; } }
+
 header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
 header[hidden],[hidden]{display:none!important}
 .brand{font-weight:700}
