@@ -561,7 +561,7 @@ async function route(req, env, url, ctx) {
     return { sent, failed };
   }
 
-  if (path === '/api/assign' && req.method === 'POST') {
+  if ((path === '/api/assign' || path === '/api/assign/mounting/recalculate') && req.method === 'POST') {
     need('board', 'editor');
     const b = await body(req);
     const ids = ['eventServiceId', 'lineId', 'employeeId'].map(k => Number(b[k]));
@@ -570,12 +570,14 @@ async function route(req, env, url, ctx) {
     const key = `${ids[0]}:${ids[1]}`;
     const assignmentId = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
     const updateId = assignmentId(b.updateAssignmentId);
+    const mountingRecalculate = path === '/api/assign/mounting/recalculate';
     const { result, error } = await stub.saveAssignment({
       eventServiceId: ids[0], lineId: ids[1], employeeId: ids[2], updateId,
-      replaceId: updateId ? null : assignmentId(b.replaceAssignmentId),
+      replaceId: updateId || mountingRecalculate ? null : assignmentId(b.replaceAssignmentId),
       isVr: String(b.lineName || '').trim() === VR_LINE_NAME,
       additionalIds: Array.isArray(b.additionalIds) ? b.additionalIds.slice(0, 20) : [],
       mountingRetry: b.mountingRetry === true,
+      mountingRecalculate,
     });
     if (error?.name === 'AlreadyExistsError') {
       await stub.draftDelete([key]);
@@ -583,11 +585,11 @@ async function route(req, env, url, ctx) {
     }
     if (error?.status) throw new HttpError(error.status, error.message);
     if (error) throw new Error(error.message);
-    if (result.mountingPending) {
+    if (!mountingRecalculate && result.mountingPending) {
       const { drafts } = await stub.drafts(null);
       if (drafts[key]) await stub.draftSet(key, { ...drafts[key], updateAssignmentId: result.assignmentId,
         replaceAssignmentId: null, mountingRetry: true });
-    } else await stub.draftDelete([key]);
+    } else if (!mountingRecalculate) await stub.draftDelete([key]);
     console.log(JSON.stringify({ evt: updateId ? 'updateAssignment' : 'assign', by: user.email, ...b, rate: result.rate }));
     await stub.bumpBoard(); clearCache();
     return result;

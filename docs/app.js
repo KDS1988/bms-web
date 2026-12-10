@@ -268,6 +268,20 @@
         additionalIds: ids, additionalNames: names });
     } else extras.set(key, ids);
   }
+  async function recalculateMounting(row, slot, button) {
+    button.disabled = true;
+    try {
+      const result = await api('/api/assign/mounting/recalculate', { method: 'POST', timeout: 20_000, body: {
+        eventServiceId: row.eventServiceId, lineId: slot.lineId, employeeId: slot.employee.id,
+        updateAssignmentId: slot.assignmentId,
+      } });
+      if (result.mountingPending) { toast('Премия за монтаж записана не полностью. Повторите пересчёт.', true); return; }
+      closeExtraMenu();
+      toast(`Премия за монтаж записана в БМС · ${result.mountingBonus.toLocaleString('ru-RU')} ₽`);
+      await loadBoard(true, true).catch(() => {});
+    } catch (error) { toast(error.message, true); }
+    finally { button.disabled = false; }
+  }
   function openExtraMenu(btn, row, slot, rerender) {
     closeExtraMenu();
     const key = keyOf(row, slot);
@@ -276,6 +290,11 @@
       const cb = h('input', { type: 'checkbox' }); cb.checked = extraIds(key, slot).includes(a.id);
       cb.addEventListener('change', () => { toggleExtra(row, slot, a.id); setTimeout(rerender, 0); });
       box.append(h('label', { title: a.name }, cb, ' ', a.short || a.name, a.name && a.short && a.name !== a.short ? h('span', { class: 'muted' }, ' · ' + a.name) : null));
+    }
+    const savedMounting = row.additionalServices.some(extra => slot.additionalIds?.includes(extra.id) &&
+      (extra.mounting || [extra.name, extra.short].some(name => /^монтаж\s*\/\s*демонтаж(?:\s*\(фикс\.?\))?$/i.test(name || ''))));
+    if (slot.employee && slot.assignmentId && slot.status !== 'declined' && savedMounting && !draft[key]) {
+      box.append(h('button', { type: 'button', onclick: event => recalculateMounting(row, slot, event.currentTarget) }, 'Пересчитать премию за монтаж'));
     }
     document.body.append(box); extraMenu = box;
     const r = btn.getBoundingClientRect();

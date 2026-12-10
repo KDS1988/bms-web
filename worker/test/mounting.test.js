@@ -8,11 +8,11 @@ const LINK_ID = 861;
 const ASSIGNMENT = 'projects/assignment/technical';
 const EXPENSE = 'accounting/expense/assignment/technical';
 
-function fixture(category) {
-  const extra = { id: LINK_ID, additional_service_id: ADDITIONAL_ID, additional_service: { name: 'Монтаж / Демонтаж' } };
+function fixture(category, extraName = 'Монтаж / Демонтаж') {
+  const extra = { id: LINK_ID, additional_service_id: ADDITIONAL_ID, additional_service: { name: extraName } };
   const team = ['Режиссёр многокамерного эфира', 'Видеооператор', 'Видеооператор'].map((name, i) =>
     ({ id: i + 1, line: { name }, assignment: null }));
-  const writes = [];
+  const writes = [], assignmentWrites = [];
   const failExpense = new Set();
   const saveRate = data => {
     if (failExpense.has(data.event_service_line_id)) throw new Error('Временная ошибка БМС');
@@ -23,6 +23,7 @@ function fixture(category) {
     return assignment.expense_assignment_technical;
   };
   const assign = (id, data) => {
+    assignmentWrites.push(id);
     const line = team[data.event_service_line_id - 1];
     line.assignment = { ...line.assignment, ...data, id, status: 'not_appointed' };
     return line.assignment;
@@ -46,7 +47,7 @@ function fixture(category) {
       assert.fail('Unexpected PUT ' + path);
     },
   };
-  return { team, writes, failExpense,
+  return { team, writes, assignmentWrites, failExpense,
     expense: lineId => team[lineId - 1].assignment.expense_assignment_technical,
     save: (lineId, options) => saveBoardAssignment(client, { eventServiceId: SERVICE_ID, lineId, employeeId: 40 + lineId,
       additionalIds: [ADDITIONAL_ID], ...options }) };
@@ -109,4 +110,26 @@ test('при отсутствии заданного деления ставка
   const otherCategory = fixture('A');
   await otherCategory.save(1);
   assert.equal(otherCategory.expense(1).bonus, null);
+});
+
+test('Монтаж/Демонтаж (фикс.) даёт одному 4000 ₽ в категории C, в том числе в старом назначении', async () => {
+  const bms = fixture('С', 'Монтаж/Демонтаж (фикс.)');
+  assert.equal((await bms.save(1)).mountingBonus, 4000);
+  assert.equal(bms.expense(1).bonus, 4000);
+  const assignment = bms.team[0].assignment;
+  assignment.status = 'appointed';
+  assignment.event_service_additional_service_list = [{ id: String(LINK_ID) }];
+  Object.assign(bms.expense(1), { bonus: null, bonus_comment: null, line_manual_rate: 7000 });
+
+  const options = { updateId: 11, mountingRecalculate: true, additionalIds: [] };
+  const result = await bms.save(1, options);
+  assert.equal(result.mountingBonus, 4000);
+  assert.equal(result.mountingPending, false);
+  assert.equal(bms.expense(1).bonus, 4000);
+  assert.equal(bms.expense(1).bonus_comment, 'Монтаж/Демонтаж');
+  assert.equal(bms.expense(1).line_manual_rate, 7000);
+  assert.equal(assignment.status, 'appointed');
+  assert.deepEqual(bms.assignmentWrites, [11]);
+  await bms.save(1, options);
+  assert.deepEqual(bms.writes, [[1, 4000], [1, 4000]]);
 });

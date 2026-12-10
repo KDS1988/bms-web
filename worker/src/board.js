@@ -36,6 +36,8 @@ export function roleGroupKey(lineName) {
   return g ? g.key : 'other';
 }
 
+export const isMountingName = name => /^монтаж\s*(?:[/\\–—-]|и)\s*демонтаж(?:\s*\(фикс\.?\))?$/iu.test(String(name || '').trim());
+
 const serviceName = item => normalizeFio(item.service?.name).toLowerCase();
 export const isBoardService = name => TARGET_SERVICES.includes(normalizeFio(name).toLowerCase());
 const isFhm = item => {
@@ -125,10 +127,9 @@ function toSlot(line, item, groupKey) {
     // допуслуги, уже стоящие у назначения (id справочника). BMS отдаёт объекты link-записей;
     // на всякий случай понимаем и голые link-id
     additionalIds: at && at.employee ? [...new Set((at.event_service_additional_service_list || []).map(x => {
-      if (x && typeof x === 'object') return x.additional_service_id != null ? x.additional_service_id : (x.additional_service && x.additional_service.id);
-      const hit = (item.additional_services || []).find(y => y.id === x);
-      return hit && hit.additional_service ? hit.additional_service.id : null;
-    }).filter(v => v != null))] : [],
+      const link = (item.additional_services || []).find(extra => Number(extra?.id) === Number(x?.id ?? x));
+      return Number(x?.additional_service_id ?? x?.additional_service?.id ?? link?.additional_service_id ?? link?.additional_service?.id);
+    }).filter(id => Number.isSafeInteger(id) && id > 0))] : [],
   };
 }
 
@@ -185,7 +186,8 @@ export function buildRow(item) {
     // доп.услуги, доступные в этой услуге мероприятия: id из справочника + короткое/полное название
     additionalServices: (item.additional_services || [])
       .filter(x => x && x.additional_service && x.additional_service.id != null)
-      .map(x => ({ id: x.additional_service.id, short: x.additional_service.short_name || x.additional_service.name || '', name: x.additional_service.name || '' })),
+      .map(({ additional_service: extra }) => ({ id: extra.id, short: extra.short_name || extra.name || '', name: extra.name || '',
+        ...(isMountingName(extra.name) || isMountingName(extra.short_name) ? { mounting: true } : {}) })),
     additional: (item.additional_services || [])
       .map(x => x.additional_service && x.additional_service.short_name).filter(Boolean),
     slots: slotsByGroup,
