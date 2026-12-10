@@ -51,31 +51,44 @@
   function banner(msg) { const b = $('banner'); const t = msg || (DEMO ? DEMO_NOTE : ''); b.textContent = t; b.hidden = !t; }
 
   const bases = (CFG.API_URLS && CFG.API_URLS.length ? CFG.API_URLS : [CFG.API_URL]);
+  const SIGN_IN_TIMEOUT = 6_000;
   let baseIdx = 0;
   async function api(path, { method = 'GET', body, query, timeout } = {}) {
     if (DEMO) return window.DEMO(path, { method, body }, query || (body || {}));
+    const signIn = path === '/api/auth/google' || path === '/api/me';
+    const requestTimeout = signIn ? SIGN_IN_TIMEOUT : timeout;
     const qs = query ? '?' + new URLSearchParams(query).toString() : '';
-    const doFetch = (b = bases[baseIdx]) => fetch(b + path + qs, {
-      method, signal: timeout ? AbortSignal.timeout(timeout) : undefined,
-      headers: { ...(S.token ? { authorization: 'Bearer ' + S.token } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    let r;
-    try { r = await doFetch(); }
+    const doFetch = async (b = bases[baseIdx]) => {
+      const response = await fetch(b + path + qs, {
+        method, signal: requestTimeout ? AbortSignal.timeout(requestTimeout) : undefined,
+        headers: { ...(S.token ? { authorization: 'Bearer ' + S.token } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (signIn && [502, 503, 504].includes(response.status)) throw new Error('HTTP ' + response.status);
+      const data = await response.json().catch(error => {
+        if (signIn && response.ok) throw error;
+        return {};
+      });
+      return { response, data };
+    };
+    const firstIdx = baseIdx;
+    let result;
+    try { result = await doFetch(bases[firstIdx]); }
     catch (err) {
-      // «Failed to fetch»: ответа от сервера не было вовсе (сеть, VPN, блокировка, обрыв).
-      // Сначала пробуем другой адрес API (запасной/основной) и запоминаем рабочий; затем один повтор. Запись по тому же адресу не повторяем
-      for (let k = 1; k < bases.length && !r; k++) {
-        const i = (baseIdx + k) % bases.length;
-        try { r = await doFetch(bases[i]); baseIdx = i; } catch (e2) { /* следующий */ }
+      // Пробуем другой адрес API и запоминаем рабочий. На том же адресе повторяем только GET.
+      for (let k = 1; k < bases.length && !result; k++) {
+        const i = (firstIdx + k) % bases.length;
+        try { result = await doFetch(bases[i]); baseIdx = i; } catch (e2) { err = e2; }
       }
-      if (!r && method === 'GET') { await new Promise(ok => setTimeout(ok, 900)); try { r = await doFetch(); } catch (err2) { err = err2; } }
-      if (!r) {
-        const e = new Error('Нет ответа от сервера (' + (err && err.message || 'сеть') + '). Проверьте интернет, отключите VPN / блокировщики рекламы или попробуйте другую сеть.');
+      if (!result && method === 'GET') { await new Promise(ok => setTimeout(ok, 900)); try { result = await doFetch(); } catch (err2) { err = err2; } }
+      if (!result) {
+        const e = new Error(signIn
+          ? 'Не удалось связаться с API BMS Web. Повторите вход позже или попробуйте другую сеть.'
+          : 'Нет ответа от сервера (' + (err && err.message || 'сеть') + '). Проверьте интернет, отключите VPN / блокировщики рекламы или попробуйте другую сеть.');
         e.network = true; throw e;
       }
     }
-    let data = {}; try { data = await r.json(); } catch (e) { /* пусто */ }
+    const { response: r, data } = result;
     if (r.status === 401 && S.token) { logout(); throw new Error('Сессия истекла — войдите заново'); }
     if (r.status === 403 && data.code === 'access_revoked' && S.token) {
       logout();
@@ -101,17 +114,34 @@
   }
   async function onGoogle(resp) {
     $('loginErr').textContent = '';
+    $('loginStatus').textContent = 'Проверяю вход…';
     try {
       const d = await api('/api/auth/google', { method: 'POST', body: { credential: resp.credential } });
       S.token = d.token; S.user = d.user;
       try { sessionStorage.setItem('bms_token', d.token); } catch (e) { /* ok */ }
       start();
     } catch (e) { $('loginErr').textContent = e.message; }
+    finally { $('loginStatus').textContent = ''; }
+  }
+  let googleLoadTimer;
+  function showGoogleLoadError() {
+    clearTimeout(googleLoadTimer);
+    $('loginStatus').textContent = 'Не удалось загрузить кнопку входа Google. Обновите страницу или попробуйте другую сеть.';
   }
   function initGoogle() {
-    if (!window.google || !google.accounts) return setTimeout(initGoogle, 300);
-    google.accounts.id.initialize({ client_id: CFG.GOOGLE_CLIENT_ID, callback: onGoogle });
-    google.accounts.id.renderButton($('gbtn'), { theme: 'filled_blue', size: 'large', text: 'signin_with', locale: 'ru' });
+    const identity = window.google?.accounts?.id;
+    const script = $('googleIdentity');
+    clearTimeout(googleLoadTimer);
+    if (!identity) {
+      script.addEventListener('load', initGoogle, { once: true });
+      script.addEventListener('error', showGoogleLoadError, { once: true });
+      googleLoadTimer = setTimeout(showGoogleLoadError, 10_000);
+      return;
+    }
+    script.removeEventListener('error', showGoogleLoadError);
+    $('loginStatus').textContent = '';
+    identity.initialize({ client_id: CFG.GOOGLE_CLIENT_ID, callback: onGoogle });
+    identity.renderButton($('gbtn'), { theme: 'filled_blue', size: 'large', text: 'signin_with', locale: 'ru' });
   }
 
   // ---------- месяцы (листы)
@@ -1235,7 +1265,7 @@
     let t = null; try { t = sessionStorage.getItem('bms_token'); } catch (e) { /* ok */ }
     if (t) {
       S.token = t;
-      api('/api/me', { timeout: 6_000 }).then(d => { S.user = d.user; start(); }).catch(error => {
+      api('/api/me').then(d => { S.user = d.user; start(); }).catch(error => {
         if (S.token) logout();
         $('loginErr').textContent = error.message;
       });

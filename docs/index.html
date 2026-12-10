@@ -46,7 +46,8 @@
     <h1>BMS · Назначения</h1>
     <p>Вход для сотрудников отдела назначений</p>
     <div id="gbtn"></div>
-    <p class="err" id="loginErr"></p>
+    <p class="muted" id="loginStatus" role="status"></p>
+    <p class="err" id="loginErr" role="alert"></p>
     <p class="muted"><a href="?demo=1">Посмотреть демо на тестовых данных</a></p>
   </section>
 
@@ -154,10 +155,10 @@
 <script src="demo.js?v=fhm-juniors"></script>
 <script src="studios-core.js?v=vr-names"></script>
 <script src="warehouse.js?v=4"></script>
-<script src="app.js?v=mounting-verify"></script>
+<script src="app.js?v=sign-in-failover"></script>
 <script src="studios.js?v=studios-khl"></script>
 <script src="fhm-schedule.js?v=fhm-sort"></script>
 <script src="fhm.js?v=fhm-juniors"></script>
-<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script id="googleIdentity" src="https://accounts.google.com/gsi/client" async defer></script>
 </body>
 </html>
