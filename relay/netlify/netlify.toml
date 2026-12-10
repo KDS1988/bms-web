@@ -1,0 +1,10 @@
+[build]
+  publish = "public"
+
+[[edge_functions]]
+  function = "bms-api"
+  path = "/health"
+
+[[edge_functions]]
+  function = "bms-api"
+  path = "/api/*"
