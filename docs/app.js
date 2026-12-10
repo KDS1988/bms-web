@@ -171,6 +171,7 @@
 
   function isStale(d, slot) {
     if (!d) return false;
+    if (d.mountingRetry) return false;
     if (slot.employee) return (d.replaceAssignmentId || d.updateAssignmentId) !== slot.assignmentId;
     return !!d.replaceAssignmentId;
   }
@@ -991,9 +992,15 @@
       btn.textContent = `Отправка ${++i}/${items.length}…`;
       const label = `${fmtDay(d.date)} · ${d.title} · ${d.roleName}: ${d.employeeName}` + (d.prevName && d.replaceAssignmentId ? ` (вместо ${d.prevName})` : '') + (d.updateAssignmentId ? ' (изменение допуслуг)' : '') + (d.additionalNames && d.additionalNames.length ? ` [+${d.additionalNames.join(', ')}]` : '');
       try {
-        const r = await api('/api/assign', { method: 'POST', body: { eventServiceId: d.eventServiceId, lineId: d.lineId, employeeId: d.employeeId, lineName: d.roleName, replaceAssignmentId: d.replaceAssignmentId || undefined, additionalIds: d.additionalIds || [], updateAssignmentId: d.updateAssignmentId || undefined, expenseId: d.expenseId || undefined, logistics: d.logistics || undefined } });
+        const r = await api('/api/assign', { method: 'POST', body: { eventServiceId: d.eventServiceId, lineId: d.lineId, employeeId: d.employeeId, lineName: d.roleName, replaceAssignmentId: d.replaceAssignmentId || undefined, additionalIds: d.additionalIds || [], updateAssignmentId: d.updateAssignmentId || undefined, mountingRetry: d.mountingRetry || undefined } });
+        if (r.mountingPending) {
+          draft[key] = { ...draft[key], updateAssignmentId: r.assignmentId, replaceAssignmentId: null, mountingRetry: true };
+          report.push(['warn', label + ' — премия за монтаж записана не полностью. Назначение оставлено в черновике для повтора.']);
+          continue;
+        }
         delete draft[key];
-        report.push(r.rate === 'failed' ? ['warn', label + ' — назначен, но ставка не записалась (доначислите на вкладке «Ставки»)'] : ['ok', label]);
+        const bonus = r.mountingBonus ? ' · премия за монтаж записана' : '';
+        report.push(r.rate === 'failed' ? ['warn', label + ' — назначен, но ставка не записалась (доначислите на вкладке «Ставки»)'] : ['ok', label + bonus]);
       } catch (e) {
         if (/уже есть/.test(e.message)) { delete draft[key]; report.push(['skip', label + ' — уже было в BMS']); }
         else { draft[key].error = e.message; report.push(['err', label + ' — ' + e.message]); }

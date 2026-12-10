@@ -2,7 +2,7 @@
  * Cloudflare Worker: единственная точка, которая ходит в BMS.
  * Фронтенд (GitHub Pages) получает только готовые данные и не видит токенов BMS.
  */
-import { BmsClient, fetchAssignments, fetchEvents, assignEmployee, updateAssignment, VR_LINE_NAME } from './bms.js';
+import { BmsClient, fetchAssignments, fetchEvents, VR_LINE_NAME } from './bms.js';
 import { buildBoard, isBoardService, roleGroupKey, withEventServices } from './board.js';
 import { sanitizePlan } from './plans.js';
 import { parseSourceRow, sanitizePatch, isVisibleStudioMatch, buildVrStats, autoLabel, VR_LABELS } from './studios.js';
@@ -529,6 +529,7 @@ async function route(req, env, url, ctx) {
       replaceAssignmentId: Number(b.replaceAssignmentId) > 0 ? Number(b.replaceAssignmentId) : null,
       prevName: str(b.prevName, 120),
       updateAssignmentId: Number(b.updateAssignmentId) > 0 ? Number(b.updateAssignmentId) : null,
+      mountingRetry: b.mountingRetry === true,
       expenseId: Number(b.expenseId) > 0 ? Number(b.expenseId) : null,
       logistics: str(b.logistics, 200) || null,
       additionalIds: (Array.isArray(b.additionalIds) ? b.additionalIds : []).map(Number).filter(Number.isInteger).slice(0, 20),
@@ -565,52 +566,31 @@ async function route(req, env, url, ctx) {
     const b = await body(req);
     const ids = ['eventServiceId', 'lineId', 'employeeId'].map(k => Number(b[k]));
     if (ids.some(n => !Number.isInteger(n) || n <= 0)) throw new HttpError(400, 'Некорректные идентификаторы');
-    const replaceId = Number(b.replaceAssignmentId) > 0 ? Number(b.replaceAssignmentId) : null;
-    const isVr = String(b.lineName || '').trim() === VR_LINE_NAME;
     const stub = sessionStub(env);
-    const updateId = Number(b.updateAssignmentId) > 0 ? Number(b.updateAssignmentId) : null;
-    if (updateId) {
-      // тот же человек, меняются только допуслуги — правим назначение на месте
-      const res = await updateAssignment(client, {
-        assignmentId: updateId, eventServiceId: ids[0], lineId: ids[1], employeeId: ids[2],
-        additionalIds: Array.isArray(b.additionalIds) ? b.additionalIds.slice(0, 20) : [],
-        logistics: b.logistics ? String(b.logistics).slice(0, 200) : null,
-        expenseId: Number(b.expenseId) > 0 ? Number(b.expenseId) : null,
-      });
-      console.log(JSON.stringify({ evt: 'updateAssignment', by: user.email, ...b, rate: res.rate }));
-      await stub.draftDelete([`${ids[0]}:${ids[1]}`]);
-      await stub.bumpBoard(); clearCache();
-      return res;
+    const key = `${ids[0]}:${ids[1]}`;
+    const assignmentId = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
+    const updateId = assignmentId(b.updateAssignmentId);
+    const { result, error } = await stub.saveAssignment({
+      eventServiceId: ids[0], lineId: ids[1], employeeId: ids[2], updateId,
+      replaceId: updateId ? null : assignmentId(b.replaceAssignmentId),
+      isVr: String(b.lineName || '').trim() === VR_LINE_NAME,
+      additionalIds: Array.isArray(b.additionalIds) ? b.additionalIds.slice(0, 20) : [],
+      mountingRetry: b.mountingRetry === true,
+    });
+    if (error?.name === 'AlreadyExistsError') {
+      await stub.draftDelete([key]);
+      throw new HttpError(409, 'Такое назначение уже есть в BMS');
     }
-    try {
-      if (replaceId) {
-        // замена: сначала снимаем прежнего. Если BMS откажет — ничего не меняется.
-        try { await client.delete(`projects/assignment/technical/${replaceId}`); }
-        catch (e) { throw new HttpError(409, 'Не удалось снять прежнего исполнителя в BMS: ' + String(e.message).slice(0, 200)); }
-      }
-      let res;
-      try {
-        res = await assignEmployee(client, {
-          eventServiceId: ids[0], lineId: ids[1], employeeId: ids[2], isVr,
-          additionalIds: Array.isArray(b.additionalIds) ? b.additionalIds.slice(0, 20) : [],
-        });
-      } catch (e) {
-        if (replaceId && !(e.name === 'AlreadyExistsError')) {
-          throw new HttpError(502, 'Прежний исполнитель снят, но нового назначить не удалось: ' + String(e.message).slice(0, 200) + ' — назначьте вручную.');
-        }
-        throw e;
-      }
-      console.log(JSON.stringify({ evt: 'assign', by: user.email, ...b, rate: res.rate }));
-      await stub.draftDelete([`${ids[0]}:${ids[1]}`]);
-      await stub.bumpBoard(); clearCache();
-      return res;
-    } catch (e) {
-      if (e.name === 'AlreadyExistsError') {
-        await stub.draftDelete([`${ids[0]}:${ids[1]}`]);
-        throw new HttpError(409, 'Такое назначение уже есть в BMS');
-      }
-      throw e;
-    }
+    if (error?.status) throw new HttpError(error.status, error.message);
+    if (error) throw new Error(error.message);
+    if (result.mountingPending) {
+      const { drafts } = await stub.drafts(null);
+      if (drafts[key]) await stub.draftSet(key, { ...drafts[key], updateAssignmentId: result.assignmentId,
+        replaceAssignmentId: null, mountingRetry: true });
+    } else await stub.draftDelete([key]);
+    console.log(JSON.stringify({ evt: updateId ? 'updateAssignment' : 'assign', by: user.email, ...b, rate: result.rate }));
+    await stub.bumpBoard(); clearCache();
+    return result;
   }
 
   if (path === '/api/rates/missing') {

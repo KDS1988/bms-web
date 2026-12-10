@@ -159,7 +159,7 @@ export const vrAdditionalServiceLinkIds = (client, eventServiceId) =>
   additionalLinkIds(client, eventServiceId, VR_ADDITIONAL_CATALOG_IDS);
 
 /** Запись расхода (ставки): без неё назначение остаётся «без денег». line_manual_rate:null — автоматический расчёт. */
-export async function postExpense(client, { eventServiceId, lineId, assignmentId, employeeId, logistics, additionalServiceIds = [], expenseId = null }) {
+export async function postExpense(client, { eventServiceId, lineId, assignmentId, employeeId, logistics, additionalServiceIds = [], expenseId = null, finance = {} }) {
   const base = {
     event_service_id: eventServiceId,
     event_service_line_id: lineId,
@@ -175,6 +175,7 @@ export async function postExpense(client, { eventServiceId, lineId, assignmentId
     penalty: null,
     penalty_comment: null,
     comment: '',
+    ...finance,
   };
   if (!expenseId) {
     // новая ставка: BMS сам считает тариф по id допуслуг справочника
@@ -187,7 +188,7 @@ export async function postExpense(client, { eventServiceId, lineId, assignmentId
   });
   return client.put(`accounting/expense/assignment/technical/${expenseId}`, {
     ...base,
-    line_rate_id: calc && calc.line_rate ? calc.line_rate.id : null,
+    line_rate_id: base.line_manual_rate ? null : calc?.line_rate?.id ?? null,
     logistics_rate_id: calc && calc.logistics_rate ? calc.logistics_rate.id : null,
     additional_service_rate_list: ((calc && calc.additional_service_rate_list) || []).map(r => r.id),
   });
@@ -198,7 +199,7 @@ export async function postExpense(client, { eventServiceId, lineId, assignmentId
  * Если шаг 2 не удался — НЕ глотаем молча: возвращаем rate:'failed', чтобы
  * интерфейс показал предупреждение, а ставку можно было доначислить кнопкой «Ставки».
  */
-export async function assignEmployee(client, { eventServiceId, lineId, employeeId, isVr, additionalIds = [] }) {
+export async function assignEmployee(client, { eventServiceId, lineId, employeeId, isVr, additionalIds = [], finance, beforeExpense, mountingLinkId }) {
   let logistics = null;
   const wanted = new Set(additionalIds.map(Number).filter(Number.isInteger));
   if (isVr) {                       // ВР всегда: удалённая логистика + БК и рек
@@ -206,6 +207,7 @@ export async function assignEmployee(client, { eventServiceId, lineId, employeeI
     VR_ADDITIONAL_CATALOG_IDS.forEach(i => wanted.add(i));
   }
   const additional = await additionalLinkIds(client, eventServiceId, [...wanted]);
+  if (mountingLinkId && !additional.includes(mountingLinkId)) throw new Error('В услуге БМС больше нет «Монтаж/Демонтаж».');
 
   const assignment = await client.post('projects/assignment/technical', {
     comment: '',
@@ -220,7 +222,8 @@ export async function assignEmployee(client, { eventServiceId, lineId, employeeI
   });
 
   try {
-    await postExpense(client, { eventServiceId, lineId, assignmentId: assignment.id, employeeId, logistics, additionalServiceIds: [...wanted] });
+    if (beforeExpense) await beforeExpense();
+    await postExpense(client, { eventServiceId, lineId, assignmentId: assignment.id, employeeId, logistics, additionalServiceIds: [...wanted], finance });
     return { assignmentId: assignment.id, rate: 'ok', additionalServiceIds: additional, additionalRequested: wanted.size, additionalApplied: additional.length };
   } catch (e) {
     return { assignmentId: assignment.id, rate: 'failed', rateError: String(e.message || e), additionalServiceIds: additional, additionalRequested: wanted.size, additionalApplied: additional.length };
@@ -231,24 +234,26 @@ export async function assignEmployee(client, { eventServiceId, lineId, employeeI
  * Изменить допуслуги у уже существующего назначения (тот же человек): PUT назначения
  * с новым списком link-id, затем обновление ставки с учётом допуслуг. Так делает сам BMS.
  */
-export async function updateAssignment(client, { assignmentId, eventServiceId, lineId, employeeId, additionalIds = [], logistics = null, expenseId = null }) {
+export async function updateAssignment(client, { assignmentId, eventServiceId, lineId, employeeId, additionalIds = [], logistics = null, expenseId = null, finance, current = {}, beforeExpense, mountingLinkId }) {
   const wanted = new Set(additionalIds.map(Number).filter(Number.isInteger));
   const additional = await additionalLinkIds(client, eventServiceId, [...wanted]);
+  if (mountingLinkId && !additional.includes(mountingLinkId)) throw new Error('В услуге БМС больше нет «Монтаж/Демонтаж».');
   await client.put(`projects/assignment/technical/${assignmentId}`, {
-    comment: '',
-    dismantling: false,
+    comment: current.comment || '',
+    dismantling: current.dismantling ?? false,
     employee_id: employeeId,
     event_service_additional_service_list: additional,
     event_service_id: eventServiceId,
     event_service_line_id: lineId,
-    installation: false,
+    installation: current.installation ?? false,
     logistics: logistics || null,
-    is_traveling: false,
-    travel_route: null,
-    event_service_video_task_list: [],
+    is_traveling: current.is_traveling ?? false,
+    travel_route: current.travel_route ?? null,
+    event_service_video_task_list: (current.event_service_video_task_list || []).map(task => task?.id ?? task),
   });
   try {
-    await postExpense(client, { eventServiceId, lineId, assignmentId, employeeId, logistics, additionalServiceIds: [...wanted], expenseId });
+    if (beforeExpense) await beforeExpense();
+    await postExpense(client, { eventServiceId, lineId, assignmentId, employeeId, logistics, additionalServiceIds: [...wanted], expenseId, finance });
     return { assignmentId, rate: 'ok', additionalApplied: additional.length, additionalRequested: wanted.size, updated: true };
   } catch (e) {
     return { assignmentId, rate: 'failed', rateError: String(e.message || e), additionalApplied: additional.length, additionalRequested: wanted.size, updated: true };

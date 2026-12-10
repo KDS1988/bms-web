@@ -7,7 +7,8 @@
  * склеивает параллельные обновления в одно.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { bmsFetch } from './bms.js';
+import { BmsClient, bmsFetch } from './bms.js';
+import { AssignmentSaveError, saveBoardAssignment } from './mounting.js';
 import { mergeDay, repairStudiosNovember28, STUDIOS_REPAIR_DATE } from './studios.js';
 import { storedUserAccess } from './auth.js';
 import { FhmError, fetchCalendarVenueAddress, loadFhmCalendar, verifyFhmKey } from './fhm.js';
@@ -26,6 +27,21 @@ export class BmsSession extends DurableObject {
   #inflight = null;
   #lastRefreshAt = 0;
   #fhmFlight = null;
+  #assignmentSaves = new Map();
+
+  async saveAssignment(input) {
+    const id = input.eventServiceId;
+    const previous = this.#assignmentSaves.get(id) || Promise.resolve();
+    const current = previous.catch(() => {}).then(() => {
+      const client = new BmsClient(force => this.getAccessToken(force));
+      return saveBoardAssignment(client, input);
+    });
+    this.#assignmentSaves.set(id, current);
+    try { return { result: await current }; }
+    catch (error) {
+      return { error: { name: error.name, message: error.message, status: error instanceof AssignmentSaveError ? error.status : null } };
+    } finally { if (this.#assignmentSaves.get(id) === current) this.#assignmentSaves.delete(id); }
+  }
 
   async #load() {
     return (await this.ctx.storage.get('session')) || null;
