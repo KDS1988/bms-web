@@ -159,7 +159,7 @@ export const vrAdditionalServiceLinkIds = (client, eventServiceId) =>
   additionalLinkIds(client, eventServiceId, VR_ADDITIONAL_CATALOG_IDS);
 
 /** Запись расхода (ставки): без неё назначение остаётся «без денег». line_manual_rate:null — автоматический расчёт. */
-export async function postExpense(client, { eventServiceId, lineId, assignmentId, employeeId, logistics, additionalServiceIds = [], expenseId = null, finance = {} }) {
+export async function postExpense(client, { eventServiceId, lineId, assignmentId, employeeId, logistics, additionalServiceIds = [], expenseId = null, finance = {}, rateSnapshot }) {
   const base = {
     event_service_id: eventServiceId,
     event_service_line_id: lineId,
@@ -181,16 +181,16 @@ export async function postExpense(client, { eventServiceId, lineId, assignmentId
     // новая ставка: BMS сам считает тариф по id допуслуг справочника
     return client.post('accounting/expense/assignment/technical', { ...base, additional_service_ids: additionalServiceIds, event_service_video_task_list: [] });
   }
-  // существующая ставка: как в интерфейсе BMS — пересчёт тарифа, затем PUT с id тарифов
-  const calc = await client.post('accounting/expense/assignment/technical/pre_calculate_rate', {
+  // При изменении допуслуг БМС пересчитывает тарифы. При исправлении премии используем сохранённые тарифы.
+  const rates = rateSnapshot || await client.post('accounting/expense/assignment/technical/pre_calculate_rate', {
     additional_service_ids: additionalServiceIds, employee_id: employeeId,
     event_service_id: eventServiceId, event_service_line_id: lineId, logistics: logistics || null,
   });
   return client.put(`accounting/expense/assignment/technical/${expenseId}`, {
     ...base,
-    line_rate_id: base.line_manual_rate ? null : calc?.line_rate?.id ?? null,
-    logistics_rate_id: calc && calc.logistics_rate ? calc.logistics_rate.id : null,
-    additional_service_rate_list: ((calc && calc.additional_service_rate_list) || []).map(r => r.id),
+    line_rate_id: base.line_manual_rate ? null : rates?.line_rate_id ?? rates?.line_rate?.id ?? null,
+    logistics_rate_id: rates?.logistics_rate_id ?? rates?.logistics_rate?.id ?? null,
+    additional_service_rate_list: (rates?.additional_service_rate_list || []).map(rate => rate?.id ?? rate),
   });
 }
 

@@ -273,7 +273,7 @@
     try {
       const result = await api('/api/assign/mounting/recalculate', { method: 'POST', timeout: 20_000, body: {
         eventServiceId: row.eventServiceId, lineId: slot.lineId, employeeId: slot.employee.id,
-        updateAssignmentId: slot.assignmentId,
+        updateAssignmentId: slot.assignmentId, date: row.date,
       } });
       if (result.mountingPending) { toast('Премия за монтаж записана не полностью. Повторите пересчёт.', true); return; }
       closeExtraMenu();
@@ -1011,7 +1011,7 @@
       btn.textContent = `Отправка ${++i}/${items.length}…`;
       const label = `${fmtDay(d.date)} · ${d.title} · ${d.roleName}: ${d.employeeName}` + (d.prevName && d.replaceAssignmentId ? ` (вместо ${d.prevName})` : '') + (d.updateAssignmentId ? ' (изменение допуслуг)' : '') + (d.additionalNames && d.additionalNames.length ? ` [+${d.additionalNames.join(', ')}]` : '');
       try {
-        const r = await api('/api/assign', { method: 'POST', body: { eventServiceId: d.eventServiceId, lineId: d.lineId, employeeId: d.employeeId, lineName: d.roleName, replaceAssignmentId: d.replaceAssignmentId || undefined, additionalIds: d.additionalIds || [], updateAssignmentId: d.updateAssignmentId || undefined, mountingRetry: d.mountingRetry || undefined } });
+        const r = await api('/api/assign', { method: 'POST', body: { eventServiceId: d.eventServiceId, lineId: d.lineId, employeeId: d.employeeId, lineName: d.roleName, date: d.date, replaceAssignmentId: d.replaceAssignmentId || undefined, additionalIds: d.additionalIds || [], updateAssignmentId: d.updateAssignmentId || undefined, mountingRetry: d.mountingRetry || undefined } });
         if (r.mountingPending) {
           draft[key] = { ...draft[key], updateAssignmentId: r.assignmentId, replaceAssignmentId: null, mountingRetry: true };
           report.push(['warn', label + ' — премия за монтаж записана не полностью. Назначение оставлено в черновике для повтора.']);

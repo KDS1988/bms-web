@@ -571,8 +571,10 @@ async function route(req, env, url, ctx) {
     const assignmentId = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
     const updateId = assignmentId(b.updateAssignmentId);
     const mountingRecalculate = path === '/api/assign/mounting/recalculate';
+    if (b.date) checkRange(b.date, b.date);
     const { result, error } = await stub.saveAssignment({
       eventServiceId: ids[0], lineId: ids[1], employeeId: ids[2], updateId,
+      date: b.date || null,
       replaceId: updateId || mountingRecalculate ? null : assignmentId(b.replaceAssignmentId),
       isVr: String(b.lineName || '').trim() === VR_LINE_NAME,
       additionalIds: Array.isArray(b.additionalIds) ? b.additionalIds.slice(0, 20) : [],

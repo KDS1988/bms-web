@@ -1,4 +1,4 @@
-import { assignEmployee, postExpense, updateAssignment } from './bms.js';
+import { assignEmployee, fetchAssignments, postExpense, updateAssignment } from './bms.js';
 import { isMountingName, roleGroupKey } from './board.js';
 
 const LABEL = 'Монтаж/Демонтаж';
@@ -56,13 +56,40 @@ function splitBonus(rates, participants) {
   return new Map([[director.lineId, rates[0]], [operator.lineId, rates[1]]]);
 }
 
+async function serviceForDay(client, date, eventServiceId) {
+  const rows = await fetchAssignments(client, date, date, AbortSignal.timeout(12_000));
+  const service = rows.find(row => row?.id === eventServiceId);
+  if (!service) throw new AssignmentSaveError(409, 'Услуга не найдена в таблице назначений БМС на выбранную дату.');
+  return service;
+}
+
+const writeMountingExpense = (client, eventServiceId, person, finance) => postExpense(client, {
+  eventServiceId, lineId: person.lineId, assignmentId: person.assignment.id, employeeId: person.employeeId,
+  logistics: person.assignment.logistics, additionalServiceIds: person.additionalIds,
+  expenseId: person.expense?.id, rateSnapshot: person.expense, finance,
+});
+
+async function confirmMountingExpense(client, { date, eventServiceId }, links, lineId, assignmentId, finance) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const service = await serviceForDay(client, date, eventServiceId);
+    const line = service.event_service_lines?.find(row => row.id === lineId);
+    const actual = line && assignmentOf(line, links);
+    if (actual?.assignment?.id !== assignmentId) throw new Error('Назначение изменилось при проверке премии в БМС.');
+    if (!bonusChanged(actual.expense, finance)) return;
+    if (attempt || !actual.expense?.id) break;
+    // При создании ставки используем её сохранённый ID для повторной записи премии.
+    await writeMountingExpense(client, eventServiceId, actual, finance);
+  }
+  throw new Error('БМС не подтвердила сумму премии после сохранения.');
+}
+
 export async function saveBoardAssignment(client, input) {
-  const { eventServiceId, lineId, employeeId, updateId, replaceId, mountingRecalculate } = input;
+  const { eventServiceId, lineId, employeeId, updateId, replaceId, mountingRecalculate, date } = input;
   let additionalIds = input.additionalIds || [];
   if (mountingRecalculate && !updateId) throw new AssignmentSaveError(400, 'Для пересчёта нужно сохранённое назначение.');
   if (!updateId && !replaceId && !additionalIds.length) return assignEmployee(client, input);
 
-  const service = await client.get(`projects/event_service/${eventServiceId}`);
+  const service = date ? await serviceForDay(client, date, eventServiceId) : await client.get(`projects/event_service/${eventServiceId}`);
   const extras = service?.additional_services || [];
   const catalogId = extra => Number(extra.additional_service_id ?? extra.additional_service?.id);
   const links = new Map(extras.map(extra => [Number(extra.id), catalogId(extra)]));
@@ -72,7 +99,7 @@ export async function saveBoardAssignment(client, input) {
   const includesMounting = ids => ids.some(id => mounting.has(Number(id)));
   if (!updateId && !replaceId && !includesMounting(additionalIds)) return assignEmployee(client, input);
 
-  const rawLines = await client.get(`projects/event_service_line/technical/${eventServiceId}`);
+  const rawLines = date ? service.event_service_lines : await client.get(`projects/event_service_line/technical/${eventServiceId}`);
   if (!Array.isArray(rawLines)) throw new AssignmentSaveError(502, 'БМС не вернула список назначений услуги.');
   const lines = rawLines.map(line => assignmentOf(line, links));
   const target = lines.find(line => line.lineId === lineId);
@@ -98,9 +125,10 @@ export async function saveBoardAssignment(client, input) {
   const changes = peers.map(peer => ({ peer, finance: financeFor(peer.expense, bonuses.get(peer.lineId)) }))
     .filter(({ peer, finance }) => bonusChanged(peer.expense, finance));
   const decreases = ({ peer, finance }) => Number(finance.bonus || 0) < Number(peer.expense?.bonus || 0);
-  const writeExpense = ({ peer, finance }) => postExpense(client, { eventServiceId, lineId: peer.lineId, assignmentId: peer.assignment.id,
-    employeeId: peer.employeeId, logistics: peer.assignment.logistics, additionalServiceIds: peer.additionalIds,
-    expenseId: peer.expense?.id, finance });
+  const writeExpense = async ({ peer, finance }) => {
+    await writeMountingExpense(client, eventServiceId, peer, finance);
+    if (date) await confirmMountingExpense(client, input, links, peer.lineId, peer.assignment.id, finance);
+  };
   const beforeExpense = async () => {
     for (const change of changes.filter(decreases)) await writeExpense(change);
   };
@@ -132,8 +160,11 @@ export async function saveBoardAssignment(client, input) {
   }
   if (!rebalance) return result;
   const failures = [];
-  if (result.rate === 'ok') for (const change of changes.filter(change => !decreases(change))) {
-    try { await writeExpense(change); }
+  if (result.rate === 'ok') {
+    try {
+      if (date && !mountingRecalculate) await confirmMountingExpense(client, input, links, lineId, result.assignmentId, finance);
+      for (const change of changes.filter(change => !decreases(change))) await writeExpense(change);
+    }
     catch (error) { failures.push(String(error.message || error)); }
   }
   return { ...result, mountingBonus: amount, mountingPending: result.rate === 'failed' || failures.length > 0,
