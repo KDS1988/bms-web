@@ -117,11 +117,21 @@ export class BmsClient {
   delete(path) { return this.#request('DELETE', path); }
 }
 
-/** Все назначения за период: первая страница, остальные — параллельно. */
-export async function fetchAssignments(client, dateFrom, dateTo, signal) {
-  const q = page => ({
-    page, size: 100, order_by: '+date,start_time,id', date__gte: dateFrom, date__lte: dateTo,
-  });
+const DAY_MS = 86_400_000;
+const isoDay = ms => new Date(ms).toISOString().slice(0, 10);
+
+/** Период → отрезки по 7 дней. Невалидные даты отдаём одним отрезком как есть. */
+export function weekChunks(dateFrom, dateTo) {
+  const start = Date.parse(`${dateFrom}T00:00:00Z`), end = Date.parse(`${dateTo}T00:00:00Z`);
+  if (!(start <= end)) return [[dateFrom, dateTo]];
+  const chunks = [];
+  for (let from = start; from <= end; from += 7 * DAY_MS) chunks.push([isoDay(from), isoDay(Math.min(from + 6 * DAY_MS, end))]);
+  return chunks;
+}
+
+/** Одна неделя: первая страница, остальные — параллельно. Без order_by: BMS-интерфейс тоже его не шлёт. */
+async function fetchAssignmentChunk(client, dateFrom, dateTo, signal, stats) {
+  const q = page => ({ page, size: 100, date__gte: dateFrom, date__lte: dateTo });
   const first = await client.get('projects/assignment_table/technical', q(1), signal);
   let items = first.items || [];
   const pages = first.pages || 1;
@@ -131,7 +141,23 @@ export async function fetchAssignments(client, dateFrom, dateTo, signal) {
     );
     for (const p of rest) items = items.concat(p.items || []);
   }
+  if (stats) stats.bmsTotal = (stats.bmsTotal || 0) + (typeof first.total === 'number' ? first.total : items.length);
   return items;
+}
+
+/**
+ * Все назначения за период. Месяц одним запросом на 8+ страниц терял хвост (после 27.12 было пусто),
+ * поэтому грузим по неделям (по 3 недели параллельно) и убираем дубли по id.
+ * stats (необязательно) получает bmsTotal — сумму total, которую отдал BMS.
+ */
+export async function fetchAssignments(client, dateFrom, dateTo, signal, stats) {
+  const chunks = weekChunks(dateFrom, dateTo);
+  const byId = new Map();
+  for (let i = 0; i < chunks.length; i += 3) {
+    const part = await Promise.all(chunks.slice(i, i + 3).map(([f, t]) => fetchAssignmentChunk(client, f, t, signal, stats)));
+    for (const items of part) for (const item of items) if (item) byId.set(item.id ?? `n${byId.size}`, item);
+  }
+  return [...byId.values()];
 }
 
 export async function fetchEvents(client, from, to, signal) {
