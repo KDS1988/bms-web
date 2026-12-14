@@ -126,13 +126,25 @@ function buildFresh(env, client, key, from, to, all) {
   if (inflightBoard.has(key)) return inflightBoard.get(key);
   const p = (async () => {
     const t0 = Date.now();
+    const stats = {};
+    let eventsError = '';
     const [assignments, events] = await Promise.all([
-      fetchAssignments(client, from, to, AbortSignal.timeout(16_000)),
-      loadEvents(client, from, to).catch(error => { console.error('board events', String(error.message || error)); return []; }),
+      fetchAssignments(client, from, to, AbortSignal.timeout(16_000), stats),
+      loadEvents(client, from, to).catch(error => {
+        eventsError = String(error.message || error).slice(0, 200);
+        console.error('board events', eventsError);
+        return [];
+      }),
     ]);
     const items = withEventServices(assignments, events);
     const board = buildBoard(items, { all });
-    board.meta = { items: items.length, fetchMs: Date.now() - t0 };
+    const dates = items.map(i => i.event?.date).filter(Boolean).sort();
+    board.meta = {
+      items: items.length, fetchMs: Date.now() - t0,
+      bmsTotal: stats.bmsTotal ?? null, lastDate: dates[dates.length - 1] || null,
+      ...(eventsError ? { eventsError } : {}),
+    };
+    if (stats.bmsTotal != null && assignments.length < stats.bmsTotal) console.error('board incomplete', from, to, assignments.length, stats.bmsTotal);
     board.generatedAt = Date.now();
     try { await sessionStub(env).snapPut(key, board.generatedAt, await gzip(JSON.stringify(board))); }
     catch (error) { console.error('board snapshot', String(error.message || error)); }
