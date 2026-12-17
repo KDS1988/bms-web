@@ -2,7 +2,7 @@
   'use strict';
   const CFG = window.BMS_CONFIG || {};
   const DEMO = new URLSearchParams(location.search).get('demo') === '1';
-  const COLS = [['vr', 'ВР'], ['prod', 'Прод'], ['dir', 'Реж'], ['replay', 'Повт'], ['gfx', 'Титры'], ['sound', 'Звук'], ['eng', 'Инж'], ['cam', 'Опер'], ['other', 'Др.']];
+  const COLS = [['vr', 'ВР'], ['prod', 'Прод'], ['dir', 'Реж'], ['replay', 'Повт'], ['gfx', 'Титры'], ['sound', 'Звук'], ['eng', 'Инж'], ['cam', 'Опер'], ['other', 'Другие роли']];
   const CONTRACTOR_RE = /^(ИП|СЗ|АНО|ООО|ОГАУ)(\s|$)/i;     // как на сервере: подрядчик определяется по названию
   const STATUS = { appointed: 'принял', pending: 'ждёт ответа', declined: 'отказ', not_appointed: 'ещё не отправлено в BMS' };
   const STATE_LABEL = { free: 'свободен', busy: 'занят', off: 'не может' };
@@ -828,6 +828,14 @@
     blocks.querySelectorAll('.bcol').forEach(c => { if (!c.querySelector('.bcard') && !c.classList.contains('newcol')) c.remove(); });
     saveLayout(date, collectLayout(blocks));
   }
+  // В одной группе могут быть разные должности БМС. Показываем каждую над своим назначением.
+  function otherRoleNode(r, s) {
+    const name = s.roleName?.trim() || 'Роль не указана';
+    return h('div', { style: 'min-width:0;width:100%' },
+      h('div', { style: 'color:var(--mut);font-size:12px;padding:4px 2px 1px;white-space:normal;overflow-wrap:anywhere' }, name),
+      slotNode(r, s));
+  }
+
   function blockCard(r, f) {
     const camIdx = {};
     const lines = [];
@@ -835,6 +843,10 @@
     let conShown = false;
     for (const [k, label] of COLS) {
       const sl = r.slots[k]; if (!sl.length) continue;
+      if (k === 'other') {
+        for (const s of sl) lines.push(h('div', { class: 'brow' }, otherRoleNode(r, s)));
+        continue;
+      }
       if (sameCon(k)) {
         if (!conShown) { conShown = true; lines.push(h('div', { class: 'brow' }, h('span', { class: 'bl' }, 'Подрядчик'), h('div', { class: 'slot' }, h('span', { class: 'chip contractor' }, r.contractor.name)))); }
         continue;
@@ -951,6 +963,7 @@
             r.contractor ? h('span', { class: 'chip contractor' }, 'подрядчик ' + r.contractor.name) : null),
           ...used.map(([k]) => {
             const sl = r.slots[k];
+            if (k === 'other') return h('td', { class: 'g' }, ...sl.map(s => otherRoleNode(r, s)));
             const one = r.contractor && k !== 'vr' && sl.length > 1 && sl.every(s => s.employee && s.employee.name === r.contractor.name && !draft[keyOf(r, s)]);
             if (!one) return h('td', { class: 'g' }, ...sl.map(s => slotNode(r, s)));
             return h('td', { class: 'g' }, h('div', { class: 'slot' }, h('span', { class: 'chip contractor', title: 'Все ' + sl.length + ' юнита — у подрядчика' }, sl[0].employee.name + ' ×' + sl.length)));
