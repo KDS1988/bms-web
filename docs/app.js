@@ -832,21 +832,31 @@
   function otherRoleNode(r, s) {
     const name = s.roleName?.trim() || 'Роль не указана';
     return h('div', { style: 'min-width:0;width:100%' },
-      h('div', { style: 'color:var(--mut);font-size:12px;padding:4px 2px 1px;white-space:normal;overflow-wrap:anywhere' }, name),
+      h('div', { style: 'color:var(--mut);font-size:12px;padding:4px 2px 1px;white-space:normal;overflow-wrap:anywhere', title: name }, isStatistician(s) ? 'Стат.' : name),
       slotNode(r, s));
   }
 
+  // Меняем только порядок строк карточки, сохраняя исходные группы БМС.
+  const CARD_COLS = COLS.flatMap(col => col[0] === 'gfx' ? [col, ['stat', 'Стат.']] : [col]);
+  const isStatistician = s => /^(?:статистик|стат\.)$/iu.test((s.roleName || '').replace(/^[^а-яёa-z0-9]+/iu, '').trim());
+
   function blockCard(r, f) {
-    const camIdx = {};
+    const stats = [], others = [];
+    for (const s of r.slots.other) (isStatistician(s) ? stats : others).push(s);
     const lines = [];
     const sameCon = k => r.contractor && k !== 'vr' && r.slots[k].length && r.slots[k].every(s => s.employee && s.employee.name === r.contractor.name && !draft[keyOf(r, s)]);
     let conShown = false;
-    for (const [k, label] of COLS) {
-      const sl = r.slots[k]; if (!sl.length) continue;
-      if (k === 'other') {
-        for (const s of sl) lines.push(h('div', { class: 'brow' }, otherRoleNode(r, s)));
+    for (const [k, label] of CARD_COLS) {
+      if (k === 'stat' || k === 'other') {
+        for (const s of (k === 'stat' ? stats : others)) {
+          const name = s.roleName?.trim() || 'Роль не указана';
+          lines.push(h('div', { class: 'brow' },
+            h('span', { class: 'bl', title: name, style: 'min-width:0;overflow-wrap:anywhere' }, k === 'stat' ? label : name),
+            slotNode(r, s)));
+        }
         continue;
       }
+      const sl = r.slots[k]; if (!sl.length) continue;
       if (sameCon(k)) {
         if (!conShown) { conShown = true; lines.push(h('div', { class: 'brow' }, h('span', { class: 'bl' }, 'Подрядчик'), h('div', { class: 'slot' }, h('span', { class: 'chip contractor' }, r.contractor.name)))); }
         continue;
