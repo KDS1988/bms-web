@@ -55,13 +55,14 @@
   let baseIdx = 0;
   async function api(path, { method = 'GET', body, query, timeout } = {}) {
     if (DEMO) return window.DEMO(path, { method, body }, query || (body || {}));
+    const sentToken = S.token;
     const signIn = path === '/api/auth/google' || path === '/api/me';
     const requestTimeout = signIn ? SIGN_IN_TIMEOUT : timeout;
     const qs = query ? '?' + new URLSearchParams(query).toString() : '';
     const doFetch = async (b = bases[baseIdx]) => {
       const response = await fetch(b + path + qs, {
         method, signal: requestTimeout ? AbortSignal.timeout(requestTimeout) : undefined,
-        headers: { ...(S.token ? { authorization: 'Bearer ' + S.token } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+        headers: { ...(sentToken ? { authorization: 'Bearer ' + sentToken } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
       });
       if (signIn && [502, 503, 504].includes(response.status)) throw new Error('HTTP ' + response.status);
@@ -89,6 +90,7 @@
       }
     }
     const { response: r, data } = result;
+    if (sentToken !== S.token) throw new Error('Сессия изменилась');
     if (r.status === 401 && S.token) { logout(); throw new Error('Сессия истекла — войдите заново'); }
     if (r.status === 403 && data.code === 'access_revoked' && S.token) {
       logout();
@@ -105,10 +107,48 @@
     $('login').hidden = false;
     initGoogle();
   }
+  const deviceKey = 'bms-web:device:v1';
+  const tabKey = 'bms_token';
+  function readToken(key) {
+    try { return (key === deviceKey ? localStorage : sessionStorage).getItem(key); }
+    catch { return null; }
+  }
+  function forget(key, token) {
+    try {
+      if (readToken(key) === token) (key === deviceKey ? localStorage : sessionStorage).removeItem(key);
+    } catch { /* Хранилище недоступно */ }
+  }
+  function saveToken(token, remember) {
+    if (remember) {
+      try {
+        localStorage.setItem(deviceKey, token);
+        forget(tabKey, readToken(tabKey));
+        return true;
+      } catch { /* В приватном режиме сохраняем хотя бы до закрытия вкладки */ }
+    }
+    try { sessionStorage.setItem(tabKey, token); } catch {}
+    return false;
+  }
+  function signOut() {
+    const token = S.token;
+    if (token && !DEMO) {
+      // Отправляем отзыв с прежним токеном даже при немедленном закрытии страницы.
+      fetch(bases[baseIdx] + '/api/auth/logout', {
+        method: 'POST', keepalive: true, headers: { authorization: 'Bearer ' + token },
+      }).then(r => {
+        if (!r.ok && r.status !== 401) throw new Error();
+      }).catch(() => {
+        if (!S.token) $('loginErr').textContent = 'Вы вышли на этом устройстве. Сервер не подтвердил завершение сессии.';
+      });
+    }
+    logout();
+  }
   function logout() {
+    forget(deviceKey, S.token);
+    forget(tabKey, S.token);
     window.FhmCalendar?.clear();
     window.Warehouse?.clear();
-    S.token = null; S.user = null; try { sessionStorage.removeItem('bms_token'); } catch (e) { /* ok */ }
+    S.token = null; S.user = null;
     $('top').hidden = true; document.querySelectorAll('.view').forEach(v => { v.hidden = true; });
     showLogin();
   }
@@ -116,10 +156,12 @@
     $('loginErr').textContent = '';
     $('loginStatus').textContent = 'Проверяю вход…';
     try {
-      const d = await api('/api/auth/google', { method: 'POST', body: { credential: resp.credential } });
+      const remember = $('rememberDevice')?.checked === true;
+      const d = await api('/api/auth/google', { method: 'POST', body: { credential: resp.credential, remember } });
       S.token = d.token; S.user = d.user;
-      try { sessionStorage.setItem('bms_token', d.token); } catch (e) { /* ok */ }
+      const saved = saveToken(d.token, remember);
       start();
+      if (remember && !saved) toast('Браузер не разрешил запомнить вход на устройстве', true);
     } catch (e) { $('loginErr').textContent = e.message; }
     finally { $('loginStatus').textContent = ''; }
   }
@@ -1261,7 +1303,7 @@
     const paintTheme = () => { $('themeBtn').textContent = curTheme() === 'dark' ? '☀️' : '🌙'; $('themeBtn').title = curTheme() === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'; };
     $('themeBtn').onclick = () => { const n = curTheme() === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-theme', n); try { localStorage.setItem('bms_theme', n); } catch (e) { /* ok */ } paintTheme(); };
     paintTheme();
-    $('logout').onclick = logout; $('mClose').onclick = closeModal;
+    $('logout').onclick = signOut; $('mClose').onclick = closeModal;
     $('modal').addEventListener('click', e => { if (e.target === $('modal')) closeModal(); });
     ['q', 'league', 'onlyGaps', 'onlyProblems', 'onlyPending'].forEach(id => $(id).addEventListener('input', () => S.board && renderBoard()));
     $('allEvents').addEventListener('change', () => { S.all = $('allEvents').checked; S.board = S.boardRaw = null; reload(); });
@@ -1285,14 +1327,38 @@
     S.user = window.DEMO('/api/me').user; S.token = 'demo';
     start();
   } else {
-    let t = null; try { t = sessionStorage.getItem('bms_token'); } catch (e) { /* ok */ }
-    if (t) {
-      S.token = t;
-      api('/api/me').then(d => { S.user = d.user; start(); }).catch(error => {
-        if (S.token) logout();
-        $('loginErr').textContent = error.message;
-      });
-    } else { showLogin(); }
+    const token = readToken(tabKey) || readToken(deviceKey);
+    if (!token) return showLogin();
+    S.token = token;
+    const persistent = token === readToken(deviceKey);
+    let delay = 3000;
+    async function restore() {
+      if (S.token !== token) return;
+      if (persistent && readToken(deviceKey) !== token) return logout();
+      try {
+        const d = await api('/api/me');
+        if (S.token !== token) return;
+        if (!d.user?.email) throw new Error('Нет данных пользователя');
+        S.user = d.user;
+      } catch (error) {
+        if (!S.token) { $('loginErr').textContent = error.message; return; }
+        if (S.token !== token) return;
+        $('startup').replaceChildren('Не удалось проверить вход. Повторю автоматически. ',
+          h('button', { onclick: signOut }, 'Выйти'));
+        setTimeout(restore, delay);
+        delay = Math.min(30000, delay * 2);
+        return;
+      }
+      start();
+    }
+    restore();
   }
   });
+  if (!DEMO) {
+    window.addEventListener('storage', e => {
+      if (e.key !== deviceKey && e.key !== null) return;
+      if (S.token && readToken(tabKey) === S.token) return;
+      if (readToken(deviceKey) !== S.token) location.reload();
+    });
+  }
 })();

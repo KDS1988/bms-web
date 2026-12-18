@@ -135,6 +135,32 @@ export class BmsSession extends DurableObject {
   }
 
   // Записи без role созданы до появления прав по разделам.
+  // Только идентификаторы подписанных сессий доски. У каждого устройства свой выход.
+  async rememberDevice(email, sid, until) {
+    const key = 'devices:' + email;
+    await this.ctx.storage.transaction(async txn => {
+      const current = (await txn.get(key)) || [];
+      const active = current.filter(d => d.until > Date.now());
+      active.push({ sid, until });
+      await txn.put(key, active.slice(-32));
+    });
+  }
+
+  async deviceActive(email, sid) {
+    const devices = (await this.ctx.storage.get('devices:' + email)) || [];
+    return devices.some(d => d.sid === sid && d.until > Date.now());
+  }
+
+  async forgetDevice(email, sid) {
+    const key = 'devices:' + email;
+    await this.ctx.storage.transaction(async txn => {
+      const current = (await txn.get(key)) || [];
+      const keep = current.filter(d => d.sid !== sid && d.until > Date.now());
+      if (keep.length) await txn.put(key, keep);
+      else await txn.delete(key);
+    });
+  }
+
   async userAccess(email) {
     const user = (await this.ctx.storage.get('users'))?.[String(email).toLowerCase()];
     return storedUserAccess(user);
@@ -179,6 +205,7 @@ export class BmsSession extends DurableObject {
     await this.ctx.storage.transaction(async txn => {
       const users = (await txn.get('users')) || {};
       delete users[email];
+      await txn.delete('devices:' + email.toLowerCase());
       await txn.put('users', users);
     });
   }

@@ -216,7 +216,7 @@ async function route(req, env, url, ctx) {
 
   // ---- вход
   if (path === '/api/auth/google' && req.method === 'POST') {
-    const { credential } = await body(req);
+    const { credential, remember } = await body(req);
     let who;
     try {
       who = await verifyGoogleIdToken(credential, { clientId: env.GOOGLE_CLIENT_ID, fetchJwks });
@@ -228,6 +228,13 @@ async function route(req, env, url, ctx) {
       await sessionStub(env).requestAccess(who.email, who.name);
       throw new HttpError(403, `Запрос на доступ для ${who.email} отправлен администратору. Как только его одобрят, войдите снова.`, { code: 'pending' });
     }
+    if (remember === true) {
+      const ttl = 30 * 24 * 3600;
+      const sid = crypto.randomUUID();
+      const token = await signSession({ ...who, sid }, env.SESSION_SECRET, ttl);
+      await sessionStub(env).rememberDevice(who.email, sid, Date.now() + ttl * 1000);
+      return { token, user: { ...who, ...access } };
+    }
     const token = await signSession(who, env.SESSION_SECRET);
     return { token, user: { ...who, ...access } };
   }
@@ -236,6 +243,13 @@ async function route(req, env, url, ctx) {
   const auth = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   const user = await verifySession(auth, env.SESSION_SECRET);
   if (!user) throw new HttpError(401, 'Сессия истекла — войдите заново');
+  if (path === '/api/auth/logout' && req.method === 'POST') {
+    if (user.sid) await sessionStub(env).forgetDevice(user.email, user.sid);
+    return { ok: true };
+  }
+  if (user.sid && !(await sessionStub(env).deviceActive(user.email, user.sid))) {
+    throw new HttpError(401, 'Сессия завершена');
+  }
   const access = await effectiveAccess(user.email, env);
   if (!access) throw new HttpError(403, 'Доступ отозван', { code: 'access_revoked' });
   const deny = () => { throw new HttpError(403, 'Недостаточно прав', { code: 'access_denied' }); };
