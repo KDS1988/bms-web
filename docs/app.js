@@ -1,5 +1,7 @@
 (function () {
   'use strict';
+  // Не переключаем узкие окна ПК и iPad в Split View на телефонную версию.
+  const phone = /iPhone|iPod|Android.*Mobile|Windows Phone/i.test(navigator.userAgent);
   const CFG = window.BMS_CONFIG || {};
   const DEMO = new URLSearchParams(location.search).get('demo') === '1';
   const COLS = [['vr', 'ВР'], ['prod', 'Прод'], ['dir', 'Реж'], ['replay', 'Повт'], ['gfx', 'Титры'], ['sound', 'Звук'], ['eng', 'Инж'], ['cam', 'Опер'], ['other', 'Другие роли']];
@@ -199,6 +201,8 @@
         MONTHS[mo - 1].slice(0, 3) + (mo === 1 || m === first ? ` ${String(y).slice(2)}` : '')));
     }
     $('months').replaceChildren(...btns);
+    if (phone) $('phoneMonth').replaceChildren(...btns.map((btn, i) =>
+      new Option(btn.title, monthShift(first, i), false, btn.classList.contains('on'))));
   }
   function setMonth(m) {
     S.month = m; try { sessionStorage.setItem('bms_month', m); } catch (e) { /* ok */ }
@@ -210,6 +214,7 @@
   function showTab(t) {
     if (!canOpen(t)) return;
     S.tab = t;
+    document.body.classList.toggle('phone-board', phone && t === 'board');
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
     document.querySelectorAll('main > .view').forEach(view => { view.hidden = view.id !== 'view-' + t; });
     $('rangeBox').hidden = t === 'admin';
@@ -281,9 +286,28 @@
   document.body.append(pop);
   let popState = null;
   function hidePop() { pop.hidden = true; popState = null; }
+  // В iOS клавиатура уменьшает видимую часть страницы без изменения innerHeight.
+  function positionPhonePop() {
+    if (!popState || !phone) return;
+    const r = popState.input.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop || 0;
+    const bottom = top + (viewport?.height || innerHeight);
+    const above = r.top - top, below = bottom - r.bottom;
+    pop.hidden = r.bottom <= top || r.top >= bottom;
+    const height = Math.max(0, Math.min(290, Math.max(above, below) - 12));
+    pop.style.maxHeight = height + 'px';
+    pop.style.top = (above > below ? r.top - height - 4 : r.bottom + 4) + 'px';
+  }
+  if (phone) {
+    window.addEventListener('scroll', positionPhonePop, { passive: true });
+    window.visualViewport?.addEventListener('resize', positionPhonePop);
+    window.visualViewport?.addEventListener('scroll', positionPhonePop);
+  }
   function showPop(input, items, pick, fetchedAt) {
     popState = { input, items, idx: 0, pick, fetchedAt };
     const r = input.getBoundingClientRect();
+    if (phone) { positionPhonePop(); drawPop(); return; }
     const w = Math.max(r.width, 300);
     pop.style.minWidth = w + 'px';
     pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 16)) + 'px';
@@ -298,6 +322,7 @@
   function showMsg(input, text) {
     popState = { input, items: [], idx: 0, pick: () => {}, fetchedAt: null };
     const r = input.getBoundingClientRect();
+    if (phone) { pop.replaceChildren(h('div', { class: 'opt none' }, text)); positionPhonePop(); return; }
     pop.style.minWidth = Math.max(r.width, 300) + 'px';
     pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 316)) + 'px';
     pop.style.top = (r.bottom + 2) + 'px'; pop.style.maxHeight = '120px';
@@ -408,7 +433,8 @@
       putDraft({ eventServiceId: row.eventServiceId, lineId: slot.lineId, roleId: slot.roleId, roleName: slot.roleName, date: row.date, title: row.title,
         employeeId: c.id, employeeName: c.name, state: c.state, ...pickedExtras(row, key, slot),
         replaceAssignmentId: replacing ? slot.assignmentId : null, prevName: replacing ? slot.employee.name : '' });
-      inp.value = c.name; applyLook(); hidePop(); focusNext(inp, 1);
+      inp.value = c.name; applyLook(); hidePop();
+      if (phone) inp.blur(); else focusNext(inp, 1);
     }
     inp.addEventListener('focus', () => { inp.select(); refresh(); });
     inp.addEventListener('input', () => {
@@ -906,7 +932,7 @@
       sl.forEach((s, i) => lines.push(h('div', { class: 'brow' }, h('span', { class: 'bl' }, sl.length > 1 ? label + ' ' + (i + 1) : label), slotNode(r, s))));
     }
     const full = r.stats.filled >= r.stats.total;
-    const canDrag = canEdit();
+    const canDrag = !phone && canEdit();
     const head = h('div', { class: 'bhead', draggable: canDrag ? 'true' : null, title: canDrag ? 'Перетащите, чтобы поменять порядок внутри даты' : '' },
       h('div', { class: 't' }, (canDrag ? '⠿ ' : ''), cancelTag(r), r.title || '—', tripBtn(r), warehouseBtn(r)),
       h('div', { class: 'm' }, metaLine(r)),
@@ -970,8 +996,8 @@
         });
         return col;
       };
-      for (const colRows of layoutCols(day.date, rows, ncols)) { const col = mkCol(); col.append(...colRows.map(r => blockCard(r, f))); blocks.append(col); }
-      if (canEdit()) { const nc = mkCol('newcol'); nc.append(h('span', { class: 'hint' }, '＋ новая колонка')); blocks.append(nc); }
+      for (const colRows of (phone ? [rows] : layoutCols(day.date, rows, ncols))) { const col = mkCol(); col.append(...colRows.map(r => blockCard(r, f))); blocks.append(col); }
+      if (!phone && canEdit()) { const nc = mkCol('newcol'); nc.append(h('span', { class: 'hint' }, '＋ новая колонка')); blocks.append(nc); }
       out.push(blocks);
     }
     box.replaceChildren(shown ? h('div', { class: 'blockwrap' }, ...out) : h('p', { class: 'muted' }, 'Ничего не найдено за выбранный месяц.'));
@@ -981,7 +1007,7 @@
   }
 
   function renderBoard() {
-    if (S.view === 'blocks') return renderBlocks();
+    if (phone || S.view === 'blocks') return renderBlocks();
     hidePop();
     const wrapOld = document.querySelector('#boardOut .tablewrap');
     const sc = wrapOld ? [wrapOld.scrollLeft, wrapOld.scrollTop] : null, wy = window.scrollY;
@@ -1295,6 +1321,18 @@
     else logout();
   }
   function bind() {
+    if (phone) {
+      $('phoneMonth').onchange = e => setMonth(e.target.value);
+      const toggle = $('phoneFilters');
+      toggle.onclick = () => {
+        const open = toggle.parentElement.classList.toggle('expanded');
+        toggle.setAttribute('aria-expanded', String(open));
+      };
+      toggle.parentElement.addEventListener('change', () => {
+        const count = toggle.parentElement.querySelectorAll('input:checked').length + Number(!!$('league').value);
+        toggle.textContent = count ? 'Фильтры · ' + count : 'Фильтры';
+      });
+    }
     document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
     $('reload').onclick = () => { candCache.clear(); refreshNow = true; reload(); };
     $('prev').onclick = () => setMonth(monthShift(S.month, -1)); $('next').onclick = () => setMonth(monthShift(S.month, 1));

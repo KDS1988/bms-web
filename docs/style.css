@@ -404,3 +404,49 @@ tr.sc-vrbad td.sc-vrtd { background: rgba(243, 156, 18, .28); }
 .permissions-grid{display:grid;gap:8px;margin:12px 0}
 .permissions-grid label{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:center}
 .permissions-grid select{width:100%}
+
+/* Телефонная версия только для вкладки «Доска». */
+#phoneMonth,#phoneFilters,.phone-board #months,.phone-board #viewToggle{display:none}
+.phone-board #phoneMonth,.phone-board #phoneFilters{display:block}
+.phone-board .winter-garland{display:none}
+.phone-board #live{position:absolute;left:8px;top:22px;margin:0}
+.phone-board header{position:relative;padding:8px 10px;gap:6px}
+.phone-board .brand{display:none}
+.phone-board .user{order:-1;padding-left:68px;display:flex;align-items:center;gap:6px;width:100%}
+.phone-board #who{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phone-board #tabs{display:flex;width:100%;overflow-x:auto;gap:4px}
+.phone-board #tabs button{padding-inline:6px;flex:auto;white-space:nowrap}
+.phone-board .range{width:100%;flex-wrap:wrap;gap:4px}
+.phone-board #phoneMonth{flex:1;min-width:0;padding:4px}
+.phone-board :is(#prev,#next){width:44px;font-size:20px}
+.phone-board button{min-height:44px;touch-action:manipulation}
+.phone-board :is(input:not([type=checkbox]),select,textarea){font-size:16px;min-height:44px;max-width:100%}
+.phone-board main{padding:8px 10px max(32px,env(safe-area-inset-bottom))}
+.phone-board #view-board .filters{position:static;margin:0;padding:0 0 8px;gap:6px}
+.phone-board .filters:not(.expanded)>:not(#q,#phoneFilters){display:none}
+.phone-board #q{flex:1;min-width:0}
+.phone-board :is(#league,.filters label){width:100%}
+.phone-board .filters label{min-height:40px;gap:8px}
+.phone-board .filters input[type=checkbox]{width:20px;height:20px}
+.phone-board .legend,.phone-board .draftbar{flex-wrap:wrap;gap:6px;margin-left:0}
+.phone-board .draftbar{position:static}
+.phone-board .bday{padding:12px;min-height:44px;position:sticky;top:0;z-index:3}
+.phone-board :is(.bcol,.bcard){width:100%;overflow-wrap:anywhere}
+.phone-board .bhead{cursor:auto;padding:10px;font-size:16px}
+.phone-board .bhead .m{font-size:14px;margin-top:4px}
+.phone-board .brow{align-items:center;padding:5px 10px;min-height:48px}
+.phone-board .brow+.brow{border-top:1px solid var(--line)}
+.phone-board .brow .bl{flex-basis:24%;font-size:13px;padding:0;overflow-wrap:anywhere}
+.phone-board .slot .chip{white-space:normal;font-size:14px;padding:7px;max-width:100%}
+.phone-board .slot .editable{display:flex;align-items:center;min-height:44px}
+.phone-board .bcard .addbtn{display:inline-block;font-size:12px;padding:4px 8px}
+.phone-board .slot:has(.addbtn)::after{display:none}
+.phone-board .pop{left:8px;right:8px;overscroll-behavior:contain}
+.phone-board .pop .opt{white-space:normal;overflow-wrap:anywhere;min-height:44px;padding:10px}
+.phone-board .mb{overflow-wrap:anywhere}
+.phone-board .form>*{min-width:0;max-width:100%}
+
+@media(max-width:370px){
+  .phone-board #reload{font-size:0;width:44px}
+  .phone-board #reload::before{content:'↻';font-size:22px}
+}
