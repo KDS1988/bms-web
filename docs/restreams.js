@@ -35,7 +35,7 @@ window.createRestreams = function({h,api,S,range,canEdit,toast}) {
       const style=styles[r][i];
       const title=r===2 ? (locked.includes(i+1)?'БМС · только чтение':automatic.includes(i+1)?'БМС · можно уточнить вручную':'Ручной ввод') : label;
       return h('th',{colspan:span,title,style:position(i)+'background:#'+style.slice(0,6)+';font-weight:'+(style.length>6?700:400)+';color:'+(style.startsWith('434343')?'white':'black')},
-        h('div',null,label));
+        h('div',null,r===0 && i===32 ? '33\nесли RTMP – ввести вручную' : label));
     }))));
   }
   function cell(row,col,edits,editor){

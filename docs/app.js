@@ -1321,7 +1321,7 @@
     window.Studios.init();
     const first = applyAccess();
     renderMonths();
-    if (first) showTab(first);
+    if (first) showTab(location.hash === '#restreams' && canOpen('restreams') ? 'restreams' : first);
     else logout();
   }
   function bind() {
