@@ -18,3 +18,7 @@
 .rs-grid p{padding:10px}
 @media(min-width:851px){.rs-grid tr>:nth-child(-n+3){position:sticky;left:var(--rs-left);z-index:1}}
 @media(min-width:1541px){.rs-grid tr>:nth-child(-n+10){position:sticky;left:var(--rs-left);z-index:1}}
+
+.rs-grid td select{width:100%;padding:3px 0;border:0;background:transparent;color:inherit;cursor:pointer}
+.rs-grid td select option{background:var(--panel);color:var(--txt)}
+.rs-grid td:has(select){padding:2px 3px}

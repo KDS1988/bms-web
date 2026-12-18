@@ -4,7 +4,7 @@
  */
 import { BmsClient, fetchAssignments, fetchEvents, VR_LINE_NAME } from './bms.js';
 import { buildBoard, isBoardService, roleGroupKey, withEventServices } from './board.js';
-import { restreams, validEdit } from './restreams.js';
+import { restreams, validEdit, attachStudioVr } from './restreams.js';
 import { sanitizePlan } from './plans.js';
 import { parseSourceRow, sanitizePatch, isVisibleStudioMatch, buildVrStats, autoLabel, VR_LABELS } from './studios.js';
 import { buildStaff, buildCandidates, buildCandidatesFromList, dateRange } from './staff.js';
@@ -363,7 +363,7 @@ async function route(req, env, url, ctx) {
   if (path === '/api/restreams' && req.method === 'POST') {
     need('restreams','editor');
     const edit = await body(req);
-    if (!validEdit(edit)) throw new HttpError(400,'Проверьте номер услуги, столбец и длину текста');
+    if (!validEdit(edit)) throw new HttpError(400,'Проверьте значение. Время события вводите в формате ЧЧ:ММ');
     if (!await sessionStub(env).restreamEdit(edit)) throw new HttpError(409,'Ячейку изменил другой сотрудник. Обновите таблицу.');
     return {ok:true};
   }
@@ -382,12 +382,21 @@ async function route(req, env, url, ctx) {
         .filter((_,i)=>results[i].status==='rejected');
       return {rows:restreams(...results.map(r=>r.value || [])), missing};
     });
-    const edits = await sessionStub(env).restreamValues(data.rows.map(r=>r.id));
+    const stub = sessionStub(env);
+    const [edits, studios] = await Promise.all([
+      stub.restreamValues(data.rows.map(r=>r.id)),
+      stub.studiosGet(from,to).catch(()=>null)
+    ]);
+    const rows = attachStudioVr(data.rows,(studios?.matches || []).filter(isVisibleStudioMatch));
+    for (const edit of Object.values(edits)) {
+      delete edit[5];
+      delete edit[16];
+    }
     if (!hasSection(access,'restreams','editor')) {
       for (const row of Object.values(edits)) for(const col of Object.keys(row))
         if (+col>=21 && +col<=61) delete row[col];
     }
-    return {...data, edits};
+    return {rows, edits, missing:studios ? data.missing : [...data.missing,'СТУДИИ']};
   }
 
   if (path === '/api/board' || path === '/api/studios/board') {
