@@ -149,6 +149,7 @@
     forget(deviceKey, S.token);
     forget(tabKey, S.token);
     window.FhmCalendar?.clear();
+    restreams.clear();
     window.Warehouse?.clear();
     S.token = null; S.user = null;
     $('top').hidden = true; document.querySelectorAll('.view').forEach(v => { v.hidden = true; });
@@ -211,6 +212,7 @@
   }
 
   // ---------- вкладки
+  const restreams = window.createRestreams({h,api,S,range,canEdit,toast});
   function showTab(t) {
     if (!canOpen(t)) return;
     S.tab = t;
@@ -230,6 +232,7 @@
         if (!S.board) $('boardOut').replaceChildren(h('p', { class: 'muted' }, 'Загружаю ' + MONTHS[Number(S.month.slice(5)) - 1].toLowerCase() + '…'));
         await loadBoard(false, refreshNow); refreshNow = false;
       }
+      if (S.tab === 'restreams') await restreams.load();
       if (S.tab === 'studios') await window.Studios.load();
       if (S.tab === 'fhm') await window.FhmCalendar.load();
       if (S.tab === 'rates') { if (!S.rates) $('ratesOut').replaceChildren(h('p', { class: 'muted' }, 'Ищу назначения без ставки…')); const m = S.month, d = await api('/api/rates/missing', { query: range() }); if (m === S.month) { S.rates = d; renderRates(); } }
@@ -1189,7 +1192,7 @@
     catch (e) { toast(e.message, true); }
   }
   const permissionSections = [
-    ['board', 'Доска'], ['studios', 'СТУДИИ'], ['fhm-calendar', 'ДХ · Календарь'],
+    ['board', 'Доска'], ['studios', 'СТУДИИ'], ['restreams', 'Рестримы'], ['fhm-calendar', 'ДХ · Календарь'],
     ['fhm-schedule', 'ДХ · Расписание'], ['rates', 'Ставки'],
   ];
 
@@ -1287,6 +1290,7 @@
     const tabs = [...document.querySelectorAll('#tabs button')];
     for (const button of tabs) button.hidden = !canOpen(button.dataset.tab);
     $('addPlan').hidden = !canEdit('board');
+    restreams.clear();
     window.Studios.applyAccess();
     window.FhmCalendar?.applyAccess();
     return tabs.find(button => !button.hidden)?.dataset.tab;

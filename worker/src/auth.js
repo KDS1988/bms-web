@@ -87,7 +87,7 @@ export function roleFor(email, env) {
 export const ROLE_LEVEL = { viewer: 1, editor: 2, admin: 3 };
 export const hasRole = (role, need) => (ROLE_LEVEL[role] || 0) >= ROLE_LEVEL[need];
 
-export const ACCESS_SECTIONS = ['board', 'studios', 'fhm-calendar', 'fhm-schedule', 'rates'];
+export const ACCESS_SECTIONS = ['board', 'studios', 'restreams', 'fhm-calendar', 'fhm-schedule', 'rates'];
 
 export function parseUserAccess(data) {
   if (data?.role === 'admin') return { role: 'admin' };

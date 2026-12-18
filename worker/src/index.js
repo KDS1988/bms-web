@@ -4,6 +4,7 @@
  */
 import { BmsClient, fetchAssignments, fetchEvents, VR_LINE_NAME } from './bms.js';
 import { buildBoard, isBoardService, roleGroupKey, withEventServices } from './board.js';
+import { restreams, validEdit } from './restreams.js';
 import { sanitizePlan } from './plans.js';
 import { parseSourceRow, sanitizePatch, isVisibleStudioMatch, buildVrStats, autoLabel, VR_LABELS } from './studios.js';
 import { buildStaff, buildCandidates, buildCandidatesFromList, dateRange } from './staff.js';
@@ -358,6 +359,36 @@ async function route(req, env, url, ctx) {
   const client = makeClient(env);
   const from = url.searchParams.get('from');
   const to = url.searchParams.get('to');
+
+  if (path === '/api/restreams' && req.method === 'POST') {
+    need('restreams','editor');
+    const edit = await body(req);
+    if (!validEdit(edit)) throw new HttpError(400,'Проверьте номер услуги, столбец и длину текста');
+    if (!await sessionStub(env).restreamEdit(edit)) throw new HttpError(409,'Ячейку изменил другой сотрудник. Обновите таблицу.');
+    return {ok:true};
+  }
+  if (path === '/api/restreams' && req.method === 'GET') {
+    need('restreams');
+    checkRange(from,to);
+    const data = await cached('rs|'+from+'|'+to, 45000, async ()=>{
+      const signal = AbortSignal.timeout(24000);
+      const results = await Promise.allSettled([
+        loadEvents(client,from,to),
+        fetchAssignments(client,from,to,signal),
+        fetchAssignments(client,from,to,signal,null,'creative')
+      ]);
+      if (results.every(r=>r.status==='rejected')) throw results[1].reason;
+      const missing = ['мероприятия','технические назначения','творческие назначения']
+        .filter((_,i)=>results[i].status==='rejected');
+      return {rows:restreams(...results.map(r=>r.value || [])), missing};
+    });
+    const edits = await sessionStub(env).restreamValues(data.rows.map(r=>r.id));
+    if (!hasSection(access,'restreams','editor')) {
+      for (const row of Object.values(edits)) for(const col of Object.keys(row))
+        if (+col>=21 && +col<=61) delete row[col];
+    }
+    return {...data, edits};
+  }
 
   if (path === '/api/board' || path === '/api/studios/board') {
     const studioBoard = path === '/api/studios/board';

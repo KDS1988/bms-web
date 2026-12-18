@@ -6,6 +6,7 @@
 <title>BMS · Назначения</title>
 <script>try{var t=localStorage.getItem("bms_theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <link rel="stylesheet" href="style.css?v=phone-board-1">
+<link rel="stylesheet" href="restreams.css?v=1">
 </head>
 <body>
 <div class="winter-garland" aria-hidden="true">
@@ -26,6 +27,7 @@
   <nav id="tabs">
     <button data-tab="board" class="on">Доска</button>
     <button data-tab="studios">СТУДИИ</button>
+    <button data-tab="restreams">Рестримы</button>
     <button data-tab="fhm">ДХ</button>
     <button data-tab="rates">Ставки</button>
     <button data-tab="admin" id="tab-admin" hidden>Админ</button>
@@ -87,6 +89,7 @@
     <div id="studiosOut"></div>
   </section>
 
+  <section id="view-restreams" class="view" hidden></section>
   <section id="view-fhm" class="view" hidden>
     <nav class="fhm-tabs" aria-label="Представления ДХ">
       <button type="button" data-fhm-view="calendar" class="on" aria-pressed="true">Календарь</button>
@@ -156,10 +159,11 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="config.js?v=netlify-proxy"></script>
-<script src="demo.js?v=fhm-juniors"></script>
+<script src="demo.js?v=restreams"></script>
 <script src="studios-core.js?v=vr-names"></script>
 <script src="warehouse.js?v=4"></script>
-<script src="app.js?v=phone-board-1"></script>
+<script src="restreams.js?v=1"></script>
+<script src="app.js?v=restreams-1"></script>
 <script src="studios.js?v=studios-khl"></script>
 <script src="fhm-schedule.js?v=fhm-sort"></script>
 <script src="fhm.js?v=fhm-juniors"></script>

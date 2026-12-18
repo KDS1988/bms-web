@@ -45,7 +45,15 @@
 
   let dv = 1; const dstore = {}; const ostore = {}; const plans = []; let pseq = 0; const tstore = {}; const smatches = []; let sseq = 0;
   const fhmCrews = {};
+  const edits = {};
   window.DEMO = function (path, opts, q) {
+    if (path === '/api/restreams') {
+      if(opts.method==='POST') {
+        (edits[q.id] ||= {})[q.col]=q.value;
+        return {ok:true};
+      }
+      return {missing:[], edits:structuredClone(edits),rows:[{id:101,auto:{1:'Калужская',3:q.from,4:'за 15 мин',5:'19:15',6:'19:30',7:'21:30',8:'Демо',10:'Север',11:'Юг',63:'101'}}]};
+    }
     if (path === '/api/me') return { user: { email: 'demo@example.com', name: 'Демо-пользователь', role: 'admin' } };
     if (path === '/api/fhm/bms-ids') return { ids: { 901: 49801, '901:2': 49802 }, available: true };
     if (path === '/api/admin/fhm') return { configured: true };

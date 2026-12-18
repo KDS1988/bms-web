@@ -130,14 +130,14 @@ export function weekChunks(dateFrom, dateTo) {
 }
 
 /** Одна неделя: первая страница, остальные — параллельно. Без order_by: BMS-интерфейс тоже его не шлёт. */
-async function fetchAssignmentChunk(client, dateFrom, dateTo, signal, stats) {
+async function fetchAssignmentChunk(client, dateFrom, dateTo, signal, stats, kind = "technical") {
   const q = page => ({ page, size: 100, date__gte: dateFrom, date__lte: dateTo });
-  const first = await client.get('projects/assignment_table/technical', q(1), signal);
+  const first = await client.get('projects/assignment_table/' + kind, q(1), signal);
   let items = first.items || [];
   const pages = first.pages || 1;
   if (pages > 1) {
     const rest = await Promise.all(
-      Array.from({ length: pages - 1 }, (_, i) => client.get('projects/assignment_table/technical', q(i + 2), signal))
+      Array.from({ length: pages - 1 }, (_, i) => client.get('projects/assignment_table/' + kind, q(i + 2), signal))
     );
     for (const p of rest) items = items.concat(p.items || []);
   }
@@ -150,11 +150,11 @@ async function fetchAssignmentChunk(client, dateFrom, dateTo, signal, stats) {
  * поэтому грузим по неделям (по 3 недели параллельно) и убираем дубли по id.
  * stats (необязательно) получает bmsTotal — сумму total, которую отдал BMS.
  */
-export async function fetchAssignments(client, dateFrom, dateTo, signal, stats) {
+export async function fetchAssignments(client, dateFrom, dateTo, signal, stats, kind = "technical") {
   const chunks = weekChunks(dateFrom, dateTo);
   const byId = new Map();
   for (let i = 0; i < chunks.length; i += 3) {
-    const part = await Promise.all(chunks.slice(i, i + 3).map(([f, t]) => fetchAssignmentChunk(client, f, t, signal, stats)));
+    const part = await Promise.all(chunks.slice(i, i + 3).map(([f, t]) => fetchAssignmentChunk(client, f, t, signal, stats, kind)));
     for (const items of part) for (const item of items) if (item) byId.set(item.id ?? `n${byId.size}`, item);
   }
   return [...byId.values()];

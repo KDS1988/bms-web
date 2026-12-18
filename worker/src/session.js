@@ -400,6 +400,27 @@ export class BmsSession extends DurableObject {
   }
 
   // ---- СТУДИИ: матчи по дням (ключ «sm:ГГГГ-ММ-ДД»), чтобы не упираться в лимит значения
+  async restreamValues(ids) {
+    const result = {};
+    for(let i=0;i<ids.length;i+=100) {
+      const entries = await this.ctx.storage.get(ids.slice(i,i+100).map(id=>'rs:'+id));
+      for(const [key,value] of entries) result[key.slice(3)] = value;
+    }
+    return result;
+  }
+
+  async restreamEdit({id,col,value,previous}) {
+    return this.ctx.storage.transaction(async tx=>{
+      const key = 'rs:'+id;
+      const row = await tx.get(key) || {};
+      if ((row[col] || '') !== previous) return false;
+      if (value) row[col] = value;
+      else delete row[col];
+      await tx.put(key,row);
+      return true;
+    });
+  }
+
   async studiosGet(from, to) {
     const keys = [];
     for (let d = new Date(from + 'T00:00:00Z'), end = new Date(to + 'T00:00:00Z'); d <= end; d = new Date(d.getTime() + 86400000)) keys.push('sm:' + d.toISOString().slice(0, 10));
